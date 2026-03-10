@@ -1,0 +1,153 @@
+{
+  "projectType": "infrastructure",
+  "projectName": "Agones",
+  "projectDescription": "Dedicated game server hosting and scaling for multiplayer games on Kubernetes",
+  "theme": "aspen",
+  "primaryColor": "#2c71dd",
+  "lightColor": "#14242c",
+  "darkColor": "#24518a",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/architecture",
+              "concepts/gameservers",
+              "concepts/fleets",
+              "concepts/allocation",
+              "concepts/autoscaling"
+            ]
+          },
+          {
+            "group": "Installation",
+            "pages": [
+              "installation/prerequisites",
+              "installation/creating-cluster",
+              "installation/install-agones",
+              "installation/helm",
+              "installation/terraform",
+              "installation/configuration"
+            ]
+          },
+          {
+            "group": "Game Server Integration",
+            "pages": [
+              "integration/overview",
+              "integration/sdks",
+              "integration/lifecycle",
+              "integration/health-checking"
+            ]
+          },
+          {
+            "group": "Client SDKs",
+            "pages": [
+              "sdks/overview",
+              "sdks/go",
+              "sdks/cpp",
+              "sdks/csharp",
+              "sdks/nodejs",
+              "sdks/rust",
+              "sdks/unity",
+              "sdks/unreal",
+              "sdks/rest-api"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/monitoring",
+              "operations/metrics",
+              "operations/troubleshooting",
+              "operations/upgrades",
+              "operations/multi-cluster",
+              "operations/best-practices"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/security",
+              "advanced/custom-controllers",
+              "advanced/performance-tuning",
+              "advanced/scheduling-strategies",
+              "advanced/port-allocation"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Custom Resources",
+            "pages": [
+              "api/gameserver",
+              "api/fleet",
+              "api/gameserverset",
+              "api/fleetautoscaler",
+              "api/gameserverallocation"
+            ]
+          },
+          {
+            "group": "Allocation API",
+            "pages": [
+              "api/allocation-overview",
+              "api/allocation-service"
+            ]
+          },
+          {
+            "group": "SDK API",
+            "pages": [
+              "api/sdk-overview",
+              "api/sdk-lifecycle",
+              "api/sdk-metadata",
+              "api/sdk-alpha",
+              "api/sdk-beta"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Kubernetes-native GameServer management with custom resources",
+    "Fleet management for scaling pools of game servers",
+    "Automatic scaling with FleetAutoscaler (buffer, webhook, counter-based)",
+    "Game server allocation system for matchmaking integration",
+    "Multi-cluster support for global deployments",
+    "Client SDKs for Go, C++, C#, Node.js, Rust, Unity, and Unreal",
+    "Health checking and lifecycle management",
+    "Flexible port allocation strategies (Dynamic, Static, Passthrough)",
+    "Built-in metrics and monitoring integration",
+    "Helm and Terraform installation options"
+  ],
+  "publicApiSurface": [
+    "GameServer CRD - Define individual game server instances",
+    "Fleet CRD - Manage pools of game servers",
+    "GameServerSet CRD - Lower-level game server set management",
+    "FleetAutoscaler CRD - Configure automatic scaling policies",
+    "GameServerAllocation CRD - Request game server allocation",
+    "AllocationService.Allocate() - gRPC allocation endpoint",
+    "SDK.Ready() - Signal game server is ready",
+    "SDK.Allocate() - Self-allocate a game server",
+    "SDK.Shutdown() - Gracefully shutdown game server",
+    "SDK.Health() - Stream health pings",
+    "SDK.GetGameServer() - Retrieve game server metadata",
+    "SDK.SetLabel() - Set labels on game server",
+    "SDK.SetAnnotation() - Set annotations on game server",
+    "SDK.Reserve() - Reserve a game server for a duration",
+    "Helm chart - agones/agones installation",
+    "Terraform modules - GKE and EKS cluster setup"
+  ]
+}
