@@ -1,0 +1,655 @@
+---
+title: 'SDK Lifecycle Methods'
+description: 'Core SDK methods for managing game server lifecycle states'
+---
+
+## Overview
+
+Lifecycle methods control the state transitions of your game server within the Agones system. These methods are part of the stable SDK service (`agones.dev.sdk.SDK`).
+
+## State Diagram
+
+```
+┌─────────────┐
+│   Starting  │
+└──────┬──────┘
+       │
+       │ Container starts
+       ▼
+┌─────────────┐
+│ Scheduled   │
+└──────┬──────┘
+       │
+       │ Pod scheduled
+       ▼
+┌─────────────┐     Ready()     ┌─────────────┐
+│ RequestReady│ ───────────────▶│    Ready    │
+└─────────────┘                 └──────┬──────┘
+                                       │
+                                       │ Allocated via API
+                                       │ or Allocate()
+                                       ▼
+                                ┌─────────────┐
+                                │  Allocated  │
+                                └──────┬──────┘
+                                       │
+                                       │ Shutdown()
+                                       ▼
+                                ┌─────────────┐
+                                │  Shutdown   │
+                                └─────────────┘
+```
+
+## Ready
+
+Signals that the game server is ready to accept player connections and can be allocated.
+
+```protobuf
+rpc Ready (Empty) returns (Empty);
+```
+
+### When to Call
+
+Call `Ready()` when your game server has:
+
+- Loaded all required assets and configurations
+- Initialized networking and listening on game ports
+- Completed any warm-up or pre-caching operations
+- Is ready to accept player connections immediately after allocation
+
+### Behavior
+
+Transitions the game server from `RequestReady` state to `Ready` state, making it available for allocation via the Allocation API or Fleet autoscaling.
+
+### Request
+
+<ParamField path="-" type="Empty">
+  No parameters required.
+</ParamField>
+
+### Response
+
+<ResponseField name="-" type="Empty">
+  Returns empty on success.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+import (
+    "log"
+    "agones.dev/agones/sdks/go"
+)
+
+s, err := sdk.NewSDK()
+if err != nil {
+    log.Fatalf("Could not connect to sdk: %v", err)
+}
+
+// Load assets, initialize game state, etc.
+loadGameAssets()
+initializeNetworking()
+
+// Signal readiness
+if err := s.Ready(); err != nil {
+    log.Fatalf("Could not send ready message: %v", err)
+}
+
+log.Println("Game server is ready for allocation")
+```
+
+```csharp C#
+using Agones;
+
+var sdk = new AgonesSDK();
+
+// Load assets, initialize game state, etc.
+LoadGameAssets();
+InitializeNetworking();
+
+// Signal readiness
+await sdk.Ready();
+Console.WriteLine("Game server is ready for allocation");
+```
+
+```javascript Node.js
+const AgonesSDK = require('@google-cloud/agones-sdk');
+
+const sdk = new AgonesSDK();
+
+// Load assets, initialize game state, etc.
+await loadGameAssets();
+await initializeNetworking();
+
+// Signal readiness
+await sdk.ready();
+console.log('Game server is ready for allocation');
+```
+</CodeGroup>
+
+## Allocate
+
+Performs self-allocation, moving the game server to the `Allocated` state without going through the Allocation API.
+
+```protobuf
+rpc Allocate(Empty) returns (Empty);
+```
+
+### When to Call
+
+Use self-allocation when:
+
+- Implementing custom matchmaking within the game server
+- Testing allocation behavior
+- Creating lobby servers that self-allocate when players join
+
+<Warning>
+  Most deployments should use the Allocation API instead of self-allocation. Self-allocation bypasses scheduling strategies and allocation policies.
+</Warning>
+
+### Behavior
+
+Transitions the game server from `Ready` state to `Allocated` state. The server will not be allocated by the Allocation API after this call.
+
+### Request
+
+<ParamField path="-" type="Empty">
+  No parameters required.
+</ParamField>
+
+### Response
+
+<ResponseField name="-" type="Empty">
+  Returns empty on success.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+// Self-allocate when first player connects
+func onFirstPlayerConnect() {
+    if err := sdk.Allocate(); err != nil {
+        log.Printf("Could not allocate: %v", err)
+        return
+    }
+    log.Println("Game server self-allocated")
+}
+```
+
+```csharp C#
+// Self-allocate when first player connects
+void OnFirstPlayerConnect() 
+{
+    await sdk.Allocate();
+    Console.WriteLine("Game server self-allocated");
+}
+```
+</CodeGroup>
+
+## Shutdown
+
+Signals that the game server is shutting down and should be terminated. This releases the game server resources back to the cluster.
+
+```protobuf
+rpc Shutdown (Empty) returns (Empty);
+```
+
+### When to Call
+
+Call `Shutdown()` when:
+
+- A game match has completed
+- All players have disconnected
+- A fatal error occurs that prevents normal operation
+- The server has been idle for too long (custom logic)
+
+### Behavior
+
+Transitions the game server to `Shutdown` state. Kubernetes will then terminate the Pod, typically within 30 seconds (grace period).
+
+### Request
+
+<ParamField path="-" type="Empty">
+  No parameters required.
+</ParamField>
+
+### Response
+
+<ResponseField name="-" type="Empty">
+  Returns empty on success.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+// Shutdown when match ends
+func onMatchEnd() {
+    log.Println("Match ended, shutting down...")
+    
+    // Clean up resources
+    saveMatchResults()
+    disconnectPlayers()
+    
+    // Signal shutdown
+    if err := sdk.Shutdown(); err != nil {
+        log.Printf("Could not shutdown: %v", err)
+    }
+    
+    // Give time for SDK call to complete
+    time.Sleep(2 * time.Second)
+    os.Exit(0)
+}
+```
+
+```csharp C#
+// Shutdown when match ends
+void OnMatchEnd() 
+{
+    Console.WriteLine("Match ended, shutting down...");
+    
+    // Clean up resources
+    SaveMatchResults();
+    DisconnectPlayers();
+    
+    // Signal shutdown
+    await sdk.Shutdown();
+    
+    // Give time for SDK call to complete
+    await Task.Delay(2000);
+    Environment.Exit(0);
+}
+```
+
+```javascript Node.js
+// Shutdown when match ends
+async function onMatchEnd() {
+  console.log('Match ended, shutting down...');
+  
+  // Clean up resources
+  await saveMatchResults();
+  await disconnectPlayers();
+  
+  // Signal shutdown
+  await sdk.shutdown();
+  
+  // Give time for SDK call to complete
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  process.exit(0);
+}
+```
+</CodeGroup>
+
+## Reserve
+
+Marks the game server as reserved for a specific duration, preventing it from being allocated by the Allocation API.
+
+```protobuf
+rpc Reserve(Duration) returns (Empty);
+```
+
+### When to Call
+
+Use reservations for:
+
+- Holding a server during matchmaking while finalizing player selection
+- Implementing custom allocation logic with time-bounded holds
+- Creating lobbies that need temporary protection from allocation
+
+### Behavior
+
+Transitions the game server to `Reserved` state for the specified duration. After the duration expires, the server returns to `Ready` state automatically.
+
+<Note>
+  Reservations can be extended by calling `Reserve()` again before expiration. Each call resets the timer.
+</Note>
+
+### Request
+
+<ParamField path="seconds" type="int64" required>
+  Duration in seconds to reserve the game server. Must be a positive integer.
+</ParamField>
+
+### Response
+
+<ResponseField name="-" type="Empty">
+  Returns empty on success.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+import "time"
+
+// Reserve for 30 seconds during matchmaking
+func reserveForMatchmaking() error {
+    duration := &sdk.Duration{
+        Seconds: 30,
+    }
+    
+    if err := sdk.Reserve(duration); err != nil {
+        return fmt.Errorf("could not reserve: %v", err)
+    }
+    
+    log.Println("Game server reserved for 30 seconds")
+    return nil
+}
+
+// Extend reservation if matchmaking takes longer
+func extendReservation() error {
+    duration := &sdk.Duration{
+        Seconds: 30,
+    }
+    return sdk.Reserve(duration)
+}
+```
+
+```csharp C#
+// Reserve for 30 seconds during matchmaking
+async Task ReserveForMatchmaking() 
+{
+    var duration = new Duration { Seconds = 30 };
+    
+    await sdk.Reserve(duration);
+    Console.WriteLine("Game server reserved for 30 seconds");
+}
+
+// Extend reservation if matchmaking takes longer
+async Task ExtendReservation() 
+{
+    var duration = new Duration { Seconds = 30 };
+    await sdk.Reserve(duration);
+}
+```
+
+```javascript Node.js
+// Reserve for 30 seconds during matchmaking
+async function reserveForMatchmaking() {
+  const duration = { seconds: 30 };
+  
+  await sdk.reserve(duration);
+  console.log('Game server reserved for 30 seconds');
+}
+
+// Extend reservation if matchmaking takes longer
+async function extendReservation() {
+  const duration = { seconds: 30 };
+  await sdk.reserve(duration);
+}
+```
+</CodeGroup>
+
+## GetGameServer
+
+Retrieves the current state of the game server.
+
+```protobuf
+rpc GetGameServer (Empty) returns (GameServer);
+```
+
+### When to Call
+
+Retrieve game server state to:
+
+- Check current metadata (labels, annotations)
+- Read configuration from spec
+- Inspect current status (state, ports, addresses)
+- Access player tracking or counter/list data
+
+### Request
+
+<ParamField path="-" type="Empty">
+  No parameters required.
+</ParamField>
+
+### Response
+
+<ResponseField name="object_meta" type="ObjectMeta">
+  Kubernetes object metadata.
+  
+  <Expandable title="ObjectMeta fields">
+    <ResponseField name="name" type="string">
+      The game server name.
+    </ResponseField>
+    <ResponseField name="namespace" type="string">
+      The Kubernetes namespace.
+    </ResponseField>
+    <ResponseField name="uid" type="string">
+      Unique identifier.
+    </ResponseField>
+    <ResponseField name="resource_version" type="string">
+      Resource version for optimistic concurrency.
+    </ResponseField>
+    <ResponseField name="generation" type="int64">
+      Generation number.
+    </ResponseField>
+    <ResponseField name="creation_timestamp" type="int64">
+      Creation time in Unix epoch seconds.
+    </ResponseField>
+    <ResponseField name="deletion_timestamp" type="int64">
+      Deletion time in Unix epoch seconds (optional).
+    </ResponseField>
+    <ResponseField name="annotations" type="map<string, string>">
+      Annotations map.
+    </ResponseField>
+    <ResponseField name="labels" type="map<string, string>">
+      Labels map.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="spec" type="Spec">
+  Game server specification.
+  
+  <Expandable title="Spec fields">
+    <ResponseField name="health" type="Health">
+      Health check configuration.
+      
+      <Expandable title="Health fields">
+        <ResponseField name="disabled" type="bool">
+          Whether health checking is disabled.
+        </ResponseField>
+        <ResponseField name="period_seconds" type="int32">
+          Health check period in seconds.
+        </ResponseField>
+        <ResponseField name="failure_threshold" type="int32">
+          Number of failures before marking unhealthy.
+        </ResponseField>
+        <ResponseField name="initial_delay_seconds" type="int32">
+          Delay before starting health checks.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="status" type="Status">
+  Current game server status.
+  
+  <Expandable title="Status fields">
+    <ResponseField name="state" type="string">
+      Current state (e.g., "Ready", "Allocated", "Shutdown").
+    </ResponseField>
+    <ResponseField name="address" type="string">
+      Primary IP address.
+    </ResponseField>
+    <ResponseField name="addresses" type="Address[]">
+      All addresses.
+      
+      <Expandable title="Address fields">
+        <ResponseField name="type" type="string">
+          Address type.
+        </ResponseField>
+        <ResponseField name="address" type="string">
+          Address value.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="ports" type="Port[]">
+      Exposed ports.
+      
+      <Expandable title="Port fields">
+        <ResponseField name="name" type="string">
+          Port name.
+        </ResponseField>
+        <ResponseField name="port" type="int32">
+          Port number.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="players" type="PlayerStatus">
+      **[Alpha, PlayerTracking feature flag]** Player tracking status.
+    </ResponseField>
+    <ResponseField name="counters" type="map<string, CounterStatus>">
+      **[Beta, CountsAndLists feature flag]** Counter status.
+    </ResponseField>
+    <ResponseField name="lists" type="map<string, ListStatus>">
+      **[Beta, CountsAndLists feature flag]** List status.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+gs, err := sdk.GameServer()
+if err != nil {
+    log.Printf("Could not get game server: %v", err)
+    return
+}
+
+log.Printf("Game server name: %s", gs.ObjectMeta.Name)
+log.Printf("Current state: %s", gs.Status.State)
+log.Printf("Address: %s", gs.Status.Address)
+
+for _, port := range gs.Status.Ports {
+    log.Printf("Port %s: %d", port.Name, port.Port)
+}
+```
+
+```csharp C#
+var gs = await sdk.GetGameServer();
+
+Console.WriteLine($"Game server name: {gs.ObjectMeta.Name}");
+Console.WriteLine($"Current state: {gs.Status.State}");
+Console.WriteLine($"Address: {gs.Status.Address}");
+
+foreach (var port in gs.Status.Ports) 
+{
+    Console.WriteLine($"Port {port.Name}: {port.Port}");
+}
+```
+</CodeGroup>
+
+## WatchGameServer
+
+Streams game server updates whenever the game server resource changes.
+
+```protobuf
+rpc WatchGameServer (Empty) returns (stream GameServer);
+```
+
+### When to Call
+
+Use watch to:
+
+- React to state changes (e.g., allocation)
+- Monitor metadata updates from external sources
+- Track counter and list changes made via the Allocation API
+- Implement event-driven game server logic
+
+### Behavior
+
+Opens a server-streaming connection that sends a `GameServer` message whenever the game server resource is updated in Kubernetes.
+
+### Request
+
+<ParamField path="-" type="Empty">
+  No parameters required.
+</ParamField>
+
+### Response
+
+<ResponseField name="stream" type="GameServer">
+  Stream of game server updates. Each message contains the full game server state (same structure as `GetGameServer`).
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+ctx := context.Background()
+stream, err := sdk.WatchGameServer(ctx)
+if err != nil {
+    log.Fatalf("Could not watch game server: %v", err)
+}
+
+for {
+    gs, err := stream.Recv()
+    if err != nil {
+        log.Printf("Watch stream error: %v", err)
+        break
+    }
+    
+    log.Printf("Game server updated - State: %s", gs.Status.State)
+    
+    // React to state changes
+    if gs.Status.State == "Allocated" {
+        log.Println("Server was allocated, starting match...")
+        startMatch()
+    }
+}
+```
+
+```csharp C#
+var stream = sdk.WatchGameServer();
+
+await foreach (var gs in stream.ResponseStream.ReadAllAsync()) 
+{
+    Console.WriteLine($"Game server updated - State: {gs.Status.State}");
+    
+    // React to state changes
+    if (gs.Status.State == "Allocated") 
+    {
+        Console.WriteLine("Server was allocated, starting match...");
+        StartMatch();
+    }
+}
+```
+</CodeGroup>
+
+## HTTP Gateway
+
+All lifecycle methods are available via HTTP/JSON:
+
+<CodeGroup>
+```bash Ready
+curl -X POST http://localhost:9357/ready -d '{}'
+```
+
+```bash Allocate
+curl -X POST http://localhost:9357/allocate -d '{}'
+```
+
+```bash Shutdown
+curl -X POST http://localhost:9357/shutdown -d '{}'
+```
+
+```bash Reserve
+curl -X POST http://localhost:9357/reserve \
+  -H "Content-Type: application/json" \
+  -d '{"seconds": 30}'
+```
+
+```bash GetGameServer
+curl http://localhost:9357/gameserver
+```
+
+```bash WatchGameServer
+curl http://localhost:9357/watch/gameserver
+```
+</CodeGroup>

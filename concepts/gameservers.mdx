@@ -1,0 +1,583 @@
+---
+title: 'GameServers'
+description: 'Learn about the GameServer CRD, lifecycle states, and port policies in Agones'
+---
+
+A `GameServer` is the fundamental building block in Agones. It represents a single dedicated game server instance running in your Kubernetes cluster, complete with networking, health checking, and lifecycle management.
+
+## GameServer Resource
+
+The GameServer CRD combines Kubernetes Pod management with game-server-specific features:
+
+<CodeGroup>
+```yaml Basic GameServer
+apiVersion: agones.dev/v1
+kind: GameServer
+metadata:
+  name: simple-game-server
+spec:
+  ports:
+    - name: default
+      portPolicy: Dynamic
+      containerPort: 7654
+      protocol: UDP
+  template:
+    spec:
+      containers:
+        - name: simple-game-server
+          image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+```
+
+```yaml Complete GameServer
+apiVersion: agones.dev/v1
+kind: GameServer
+metadata:
+  name: gds-example
+spec:
+  container: example-server
+  ports:
+    - name: default
+      range: default
+      portPolicy: Dynamic
+      container: simple-game-server
+      containerPort: 7654
+      protocol: UDP
+  health:
+    disabled: false
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    failureThreshold: 3
+  sdkServer:
+    logLevel: Info
+    grpcPort: 9357
+    httpPort: 9358
+  scheduling: Packed
+  counters:
+    rooms:
+      count: 0
+      capacity: 100
+  lists:
+    players:
+      capacity: 10
+      values: []
+  eviction:
+    safe: Never
+  template:
+    metadata:
+      labels:
+        app: game-server
+    spec:
+      containers:
+        - name: simple-game-server
+          image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+```
+</CodeGroup>
+
+## Lifecycle States
+
+GameServers progress through a well-defined lifecycle. Understanding these states is crucial for building robust game server systems.
+
+### State Diagram
+
+```mermaid
+stateDiagram-v2
+    [*] --> PortAllocation: Dynamic/Passthrough ports
+    [*] --> Creating: Static/None ports
+    
+    PortAllocation --> Creating: Port allocated
+    Creating --> Starting: Pod created
+    Starting --> Scheduled: Pod scheduled
+    Scheduled --> RequestReady: SDK connected
+    RequestReady --> Ready: SDK.Ready() called
+    
+    Ready --> Reserved: Reserve() called
+    Reserved --> Ready: Reservation expires
+    Reserved --> Allocated: Allocate() called
+    Ready --> Allocated: Allocate() called
+    
+    Ready --> Shutdown: SDK.Shutdown() / Delete
+    Allocated --> Shutdown: SDK.Shutdown() / Delete
+    Reserved --> Shutdown: Delete
+    
+    RequestReady --> Unhealthy: Health check fails
+    Ready --> Unhealthy: Health check fails
+    Allocated --> Unhealthy: Health check fails
+    
+    Creating --> Error: Pod creation fails
+    Starting --> Error: Pod fails to start
+    Scheduled --> Error: Unrecoverable error
+    
+    Shutdown --> [*]
+    Unhealthy --> [*]
+    Error --> [*]
+```
+
+### State Definitions
+
+**Source**: `pkg/apis/agones/v1/gameserver.go:38-75`
+
+<Tabs>
+  <Tab title="Pre-Ready States">
+    <Steps>
+      <Step title="PortAllocation">
+        **When**: GameServer has Dynamic or Passthrough port policies
+        
+        **What happens**: The port allocator assigns host ports from the available pool
+        
+        **Duration**: Typically milliseconds
+      </Step>
+      
+      <Step title="Creating">
+        **When**: Before the Pod is created
+        
+        **What happens**: GameServer controller prepares Pod specification with SDK sidecar
+        
+        **Duration**: Usually < 1 second
+      </Step>
+      
+      <Step title="Starting">
+        **When**: Pod is created but not yet scheduled
+        
+        **What happens**: Kubernetes scheduler finds a suitable node
+        
+        **Duration**: Depends on cluster capacity
+      </Step>
+      
+      <Step title="Scheduled">
+        **When**: Pod has been assigned to a node
+        
+        **What happens**: Kubelet pulls images and starts containers
+        
+        **Duration**: Varies based on image size and node resources
+      </Step>
+      
+      <Step title="RequestReady">
+        **When**: Game server calls `SDK.Ready()`
+        
+        **What happens**: GameServer transitions to Ready and becomes allocatable
+        
+        **Duration**: Controlled by game server initialization
+      </Step>
+    </Steps>
+  </Tab>
+  
+  <Tab title="Active States">
+    <Accordion title="Ready" icon="circle-check">
+      The GameServer is fully operational and available for allocation.
+      
+      **Characteristics**:
+      - Health checks are passing
+      - Can be allocated to players
+      - Included in Fleet "ReadyReplicas" count
+      - Will be scaled down if Fleet needs to reduce size
+      
+      **Typical duration**: Until allocated or scaled down
+    </Accordion>
+    
+    <Accordion title="Reserved" icon="clock">
+      The GameServer is temporarily reserved and cannot be allocated or scaled down.
+      
+      **Characteristics**:
+      - Protected from allocation
+      - Protected from scale-down
+      - Has a `reservedUntil` timestamp
+      - Automatically returns to Ready when reservation expires
+      
+      **Use case**: Pre-allocation for matchmaking
+      
+      **Source**: `gameserver.go:71-72`
+    </Accordion>
+    
+    <Accordion title="Allocated" icon="users">
+      The GameServer has been assigned to a game session.
+      
+      **Characteristics**:
+      - Cannot be deleted by scaling operations
+      - Still receives health checks
+      - Can have metadata (labels/annotations) applied
+      - Expected to eventually call `SDK.Shutdown()`
+      
+      **Duration**: Until game session completes
+    </Accordion>
+  </Tab>
+  
+  <Tab title="Terminal States">
+    <Warning>
+      Once a GameServer enters a terminal state, it cannot recover. The controller will delete the Pod and remove the GameServer resource.
+    </Warning>
+    
+    **Terminal states** (`gameserver.go:178-186`):
+    
+    | State | Cause | Next Action |
+    |-------|-------|-------------|
+    | **Shutdown** | SDK.Shutdown() called or GameServer deleted | Pod deleted, resource removed |
+    | **Unhealthy** | Health checks failed (failureThreshold exceeded) | Pod deleted, Fleet creates replacement |
+    | **Error** | Unrecoverable error (e.g., Pod failed to start) | Pod deleted, Fleet creates replacement |
+  </Tab>
+</Tabs>
+
+## Port Configuration
+
+Agones provides flexible port management with four port policies:
+
+### Port Policies
+
+**Source**: `gameserver.go:77-92`
+
+<AccordionGroup>
+  <Accordion title="Dynamic (Default)" icon="shuffle">
+    The system automatically allocates an available host port.
+    
+    **Configuration**:
+    ```yaml
+    ports:
+      - name: game-port
+        portPolicy: Dynamic
+        containerPort: 7654
+        protocol: UDP
+    ```
+    
+    **Behavior**:
+    - `hostPort` is automatically assigned from the available pool
+    - `containerPort` remains as specified
+    - Port mapping is created: `hostPort` → `containerPort`
+    
+    **Best for**: Most production deployments
+  </Accordion>
+  
+  <Accordion title="Static" icon="thumbtack">
+    You specify both host and container ports explicitly.
+    
+    **Configuration**:
+    ```yaml
+    ports:
+      - name: game-port
+        portPolicy: Static
+        containerPort: 7654
+        hostPort: 7777
+        protocol: UDP
+    ```
+    
+    **Behavior**:
+    - Both ports are as specified
+    - You must ensure the hostPort is available
+    - Required for development GameServers (with dev-address annotation)
+    
+    **Best for**: Local development, testing
+    
+    **Source**: `gameserver.go:566-568`
+  </Accordion>
+  
+  <Accordion title="Passthrough" icon="arrow-right-arrow-left">
+    The containerPort is dynamically set to match the allocated hostPort.
+    
+    **Configuration**:
+    ```yaml
+    ports:
+      - name: game-port
+        portPolicy: Passthrough
+        protocol: UDP
+    ```
+    
+    **Behavior**:
+    - System allocates a `hostPort`
+    - `containerPort` is set to the same value
+    - Game server must query SDK for the actual port: `SDK.WatchGameServer()`
+    
+    **Best for**: Game servers that can bind to any port
+    
+    **Source**: `gameserver.go:88-89`
+  </Accordion>
+  
+  <Accordion title="None (Beta)" icon="ban">
+    No host port is allocated; only the container port is configured.
+    
+    **Configuration**:
+    ```yaml
+    ports:
+      - name: game-port
+        portPolicy: None
+        containerPort: 7654
+        protocol: UDP
+    ```
+    
+    **Behavior**:
+    - No `hostPort` mapping is created
+    - Only `containerPort` is configured in the container
+    - Useful for non-networked game servers or custom networking
+    
+    **Feature Gate**: `PortPolicyNone`
+    
+    **Source**: `gameserver.go:90-91`
+  </Accordion>
+</AccordionGroup>
+
+### Protocol Support
+
+Agones supports multiple network protocols:
+
+```yaml
+ports:
+  - name: tcp-port
+    containerPort: 7654
+    protocol: TCP
+  - name: udp-port
+    containerPort: 7655
+    protocol: UDP
+  - name: dual-port
+    containerPort: 7656
+    protocol: TCPUDP  # Exposes both TCP and UDP
+```
+
+**Source**: `gameserver.go:124-125`
+
+### Port Ranges (Alpha)
+
+You can define custom port ranges for better organization:
+
+```yaml
+ports:
+  - name: game-port
+    range: game-traffic  # Custom range name
+    portPolicy: Dynamic
+    containerPort: 7654
+```
+
+**Feature Gate**: `PortRanges`
+
+## Health Checking
+
+Agones monitors GameServer health through SDK callbacks:
+
+<CodeGroup>
+```yaml Health Configuration
+spec:
+  health:
+    disabled: false
+    initialDelaySeconds: 5  # Wait before first check
+    periodSeconds: 5        # Check every 5 seconds
+    failureThreshold: 3     # Unhealthy after 3 failures
+```
+
+```go Game Server Code
+import "agones.dev/agones/sdks/go"
+
+func main() {
+    sdk, err := sdk.NewSDK()
+    if err != nil {
+        log.Fatal(err)
+    }
+    
+    // Start health checking
+    go func() {
+        tick := time.Tick(2 * time.Second)
+        for range tick {
+            err = sdk.Health()
+            if err != nil {
+                log.Fatal(err)
+            }
+        }
+    }()
+    
+    // Mark as ready
+    sdk.Ready()
+}
+```
+</CodeGroup>
+
+**Health Check Logic** (`gameserver.go:414-426`):
+- Default period: 5 seconds
+- Default failure threshold: 3 consecutive failures
+- Default initial delay: 5 seconds
+- If `Health()` is not called within period × failureThreshold, GameServer becomes Unhealthy
+
+<Note>
+  Health checking is based on SDK callbacks, not Kubernetes liveness/readiness probes. Your game server must call `SDK.Health()` periodically.
+</Note>
+
+## Counters and Lists (Beta)
+
+Counters and Lists provide flexible capacity tracking for game sessions:
+
+### Counters
+
+Track integer values (e.g., player count, room count):
+
+```yaml
+spec:
+  counters:
+    rooms:
+      count: 1        # Current count
+      capacity: 100   # Maximum capacity
+    sessions:
+      count: 0
+      capacity: 50
+```
+
+**Operations** (`gameserver.go:1003-1048`):
+- `UpdateCount()`: Increment or decrement
+- `UpdateCounterCapacity()`: Change maximum capacity
+- Automatically clamped to [0, capacity]
+
+### Lists
+
+Track string values (e.g., player IDs, session tokens):
+
+```yaml
+spec:
+  lists:
+    players:
+      capacity: 10
+      values:
+        - player-123
+        - player-456
+    rooms:
+      capacity: 100
+      values: []  # Empty initially
+```
+
+**Operations** (`gameserver.go:1065-1098`):
+- `AppendListValues()`: Add unique values
+- `DeleteListValues()`: Remove specific values  
+- `UpdateListCapacity()`: Change maximum capacity
+- Maximum capacity: 1000 items per list
+
+**Feature Gate**: `CountsAndLists`
+
+## SDK Server Configuration
+
+The Agones SDK Server runs as a sidecar and can be configured:
+
+```yaml
+spec:
+  sdkServer:
+    logLevel: Info     # Info, Debug, Error, or Trace
+    grpcPort: 9357     # gRPC API port
+    httpPort: 9358     # HTTP API port
+```
+
+**Log Levels** (`gameserver.go:109-121`):
+- `Info` (default): Standard operational messages
+- `Debug`: Includes debug information
+- `Error`: Only error messages
+- `Trace`: Detailed tracing for troubleshooting
+
+## Eviction Control
+
+Control whether GameServers can be evicted during node maintenance:
+
+```yaml
+spec:
+  eviction:
+    safe: Never  # Never, OnUpgrade, or Always
+```
+
+**Options** (`gameserver.go:94-107`):
+
+<Tabs>
+  <Tab title="Never (Default)">
+    GameServer should run to completion. Blocks both cluster autoscaler scale-down and node upgrades.
+    
+    **Best for**: Game sessions that cannot be interrupted
+  </Tab>
+  <Tab title="OnUpgrade">
+    Allows eviction during node upgrades but blocks cluster autoscaler scale-down.
+    
+    **Best for**: Long-running sessions that can handle graceful migration
+  </Tab>
+  <Tab title="Always">
+    Allows eviction for both upgrades and autoscaler operations.
+    
+    **Best for**: Short sessions or stateless game servers
+  </Tab>
+</Tabs>
+
+## Scheduling Strategy
+
+Choose how GameServers are distributed across nodes:
+
+```yaml
+spec:
+  scheduling: Packed  # or Distributed
+```
+
+- **Packed** (default): Concentrates GameServers on fewer nodes
+- **Distributed**: Spreads GameServers evenly across nodes
+
+**Source**: `gameserver.go:475-479`, `gameserver.go:889-912`
+
+## Working with GameServers
+
+### Create a GameServer
+
+```bash
+kubectl apply -f gameserver.yaml
+kubectl get gameserver
+```
+
+### Check GameServer Status
+
+```bash
+kubectl describe gameserver <name>
+kubectl get gs <name> -o jsonpath='{.status.state}'
+```
+
+### View GameServer Details
+
+```bash
+# Get connection info
+kubectl get gs <name> -o jsonpath='{.status.address}:{.status.ports[0].port}'
+
+# Watch state changes
+kubectl get gs <name> -w
+
+# View events
+kubectl get events --field-selector involvedObject.kind=GameServer
+```
+
+### Delete a GameServer
+
+```bash
+kubectl delete gameserver <name>
+```
+
+<Warning>
+  Deleting an Allocated GameServer will forcefully terminate the game session. Use `SDK.Shutdown()` from within the game server for graceful termination.
+</Warning>
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Always use health checks" icon="heart-pulse">
+    Disable only for testing. Production GameServers should implement health checking.
+  </Card>
+  
+  <Card title="Call SDK.Ready() explicitly" icon="circle-check">
+    Don't rely on automatic readiness. Signal when your game server is fully initialized.
+  </Card>
+  
+  <Card title="Handle SDK.Shutdown() gracefully" icon="door-open">
+    Save game state and close connections before exiting.
+  </Card>
+  
+  <Card title="Use Dynamic port policy" icon="shuffle">
+    Simplifies deployment and prevents port conflicts.
+  </Card>
+</CardGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Fleets" href="/concepts/fleets" icon="layer-group">
+    Learn about managing groups of GameServers
+  </Card>
+  <Card title="Allocation" href="/concepts/allocation" icon="hand-pointer">
+    Allocate GameServers to players
+  </Card>
+  <Card title="SDK Integration" href="/guides/client-sdks" icon="code">
+    Integrate the Agones SDK into your game server
+  </Card>
+  <Card title="Port Policy Guide" href="/guides/port-policies" icon="network-wired">
+    Deep dive into port configuration options
+  </Card>
+</CardGroup>

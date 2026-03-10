@@ -1,122 +1,140 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "name": "Agones",
+  "theme": "aspen",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#2c71dd",
+    "light": "#14242c",
+    "dark": "#24518a"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "https://media.brand.dev/fc4e40a8-6239-4df5-bec3-023bbc9a489f.png",
+  "logo": {
+    "light": "https://media.brand.dev/fc4e40a8-6239-4df5-bec3-023bbc9a489f.png",
+    "dark": "https://media.brand.dev/5b251e5d-5172-4ad9-8dc5-aa816730a1e0.svg"
+  },
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/googleforgames/agones"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/googleforgames/agones"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
+              "introduction",
               "quickstart",
-              "development"
+              "installation"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Core Concepts",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "concepts/architecture",
+              "concepts/gameservers",
+              "concepts/fleets",
+              "concepts/allocation",
+              "concepts/autoscaling"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Installation",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "installation/prerequisites",
+              "installation/creating-cluster",
+              "installation/install-agones",
+              "installation/helm",
+              "installation/terraform",
+              "installation/configuration"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "Game Server Integration",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "integration/overview",
+              "integration/sdks",
+              "integration/lifecycle",
+              "integration/health-checking"
+            ]
+          },
+          {
+            "group": "Client SDKs",
+            "pages": [
+              "sdks/overview",
+              "sdks/go",
+              "sdks/cpp",
+              "sdks/csharp",
+              "sdks/nodejs",
+              "sdks/rust",
+              "sdks/unity",
+              "sdks/unreal",
+              "sdks/rest-api"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/monitoring",
+              "operations/metrics",
+              "operations/troubleshooting",
+              "operations/upgrades",
+              "operations/multi-cluster",
+              "operations/best-practices"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/security",
+              "advanced/custom-controllers",
+              "advanced/performance-tuning",
+              "advanced/scheduling-strategies",
+              "advanced/port-allocation"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "API Reference",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Custom Resources",
             "pages": [
-              "api-reference/introduction"
+              "api/gameserver",
+              "api/fleet",
+              "api/gameserverset",
+              "api/fleetautoscaler",
+              "api/gameserverallocation"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "Allocation API",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "api/allocation-overview",
+              "api/allocation-service"
+            ]
+          },
+          {
+            "group": "SDK API",
+            "pages": [
+              "api/sdk-overview",
+              "api/sdk-lifecycle",
+              "api/sdk-metadata",
+              "api/sdk-alpha",
+              "api/sdk-beta"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

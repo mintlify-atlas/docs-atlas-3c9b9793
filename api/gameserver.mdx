@@ -1,0 +1,427 @@
+---
+title: GameServer
+description: Complete API reference for the GameServer custom resource
+---
+
+A `GameServer` is the fundamental building block of Agones. It represents a single dedicated game server instance and manages its lifecycle from creation through allocation to shutdown.
+
+## API Version
+
+`agones.dev/v1`
+
+## Kind
+
+`GameServer`
+
+## Resource Structure
+
+<CodeGroup>
+```yaml GameServer Example
+apiVersion: agones.dev/v1
+kind: GameServer
+metadata:
+  name: gds-example
+spec:
+  container: simple-game-server
+  ports:
+    - name: default
+      portPolicy: Dynamic
+      containerPort: 7654
+      protocol: UDP
+  health:
+    disabled: false
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    failureThreshold: 3
+  sdkServer:
+    logLevel: Info
+    grpcPort: 9357
+    httpPort: 9358
+  counters:
+    rooms:
+      count: 1
+      capacity: 100
+  lists:
+    players:
+      capacity: 10
+  template:
+    metadata:
+      labels:
+        myspeciallabel: myspecialvalue
+    spec:
+      containers:
+        - name: simple-game-server
+          image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+```
+</CodeGroup>
+
+## Spec Fields
+
+The `spec` field defines the desired configuration for the GameServer.
+
+### container
+
+<ParamField path="spec.container" type="string">
+  Specifies which Pod container is the game server. Only required if there is more than one container defined in the pod template.
+  
+  **Example:** `"simple-game-server"`
+</ParamField>
+
+### ports
+
+<ParamField path="spec.ports" type="array">
+  Array of ports that can be exposed via the game server. Each port configuration includes:
+</ParamField>
+
+<Expandable title="Port Configuration">
+  <ParamField path="spec.ports[].name" type="string">
+    Descriptive name of the port.
+  </ParamField>
+
+  <ParamField path="spec.ports[].range" type="string">
+    **Beta Feature** (PortRanges flag)
+    
+    Port range name from which to select a port when using a `Dynamic` or `Passthrough` port policy. Defaults to `"default"`.
+  </ParamField>
+
+  <ParamField path="spec.ports[].portPolicy" type="string" default="Dynamic">
+    Defines the policy for how the HostPort is populated. Options:
+    
+    - `Dynamic` - System allocates a free hostPort within the configured range
+    - `Static` - User defines the hostPort (requires `hostPort` field)
+    - `Passthrough` - Dynamically sets `containerPort` to same value as dynamically selected hostPort
+    - `None` - **Beta Feature** (PortPolicyNone flag) - HostPort is ignored, only containerPort is used
+  </ParamField>
+
+  <ParamField path="spec.ports[].container" type="string">
+    Name of the container or sidecar container on which to open the port. Defaults to the game server container.
+  </ParamField>
+
+  <ParamField path="spec.ports[].containerPort" type="int32">
+    Port being opened on the specified container's process. Required for `Dynamic` and `Static` policies. Cannot be specified with `Passthrough` policy.
+  </ParamField>
+
+  <ParamField path="spec.ports[].hostPort" type="int32">
+    Port exposed on the host for clients to connect to. Required when `portPolicy` is `Static`. Cannot be specified with `Dynamic` or `Passthrough` policies.
+  </ParamField>
+
+  <ParamField path="spec.ports[].protocol" type="string" default="UDP">
+    Network protocol being used. Options: `UDP`, `TCP`, `TCPUDP`
+  </ParamField>
+</Expandable>
+
+### health
+
+<ParamField path="spec.health" type="object">
+  Configures health checking for the running game server.
+</ParamField>
+
+<Expandable title="Health Configuration">
+  <ParamField path="spec.health.disabled" type="boolean" default="false">
+    Whether health checking is disabled. Set to `true` to disable health checks.
+  </ParamField>
+
+  <ParamField path="spec.health.initialDelaySeconds" type="int32" default="5">
+    Number of seconds after the container has started before health check is initiated.
+  </ParamField>
+
+  <ParamField path="spec.health.periodSeconds" type="int32" default="5">
+    Number of seconds between each health check. If the `Health()` SDK function doesn't get called at least once every period, the game server is considered unhealthy.
+  </ParamField>
+
+  <ParamField path="spec.health.failureThreshold" type="int32" default="3">
+    Minimum consecutive failures for the health probe to be considered failed after having succeeded. Minimum value is 1.
+  </ParamField>
+</Expandable>
+
+### scheduling
+
+<ParamField path="spec.scheduling" type="string" default="Packed">
+  Scheduling strategy for the GameServer pod. Options:
+  
+  - `Packed` - Aimed at dynamic Kubernetes clusters (cloud providers), bin packs resources onto nodes
+  - `Distributed` - Aimed at static Kubernetes clusters, distributes resources across the entire cluster
+</ParamField>
+
+### sdkServer
+
+<ParamField path="spec.sdkServer" type="object">
+  Parameters for the Agones SDK Server sidecar container.
+</ParamField>
+
+<Expandable title="SDK Server Configuration">
+  <ParamField path="spec.sdkServer.logLevel" type="string" default="Info">
+    Log level for SDK server (sidecar) logs. Options:
+    
+    - `Info` - All messages except debug
+    - `Debug` - All messages including debug
+    - `Error` - Only error messages
+    - `Trace` - All messages including detailed tracing
+  </ParamField>
+
+  <ParamField path="spec.sdkServer.grpcPort" type="int32" default="9357">
+    Port on which the SDK Server binds the gRPC server to accept incoming connections.
+  </ParamField>
+
+  <ParamField path="spec.sdkServer.httpPort" type="int32" default="9358">
+    Port on which the SDK Server binds the HTTP gRPC gateway server to accept incoming connections.
+  </ParamField>
+</Expandable>
+
+### template
+
+<ParamField path="spec.template" type="object" required>
+  Pod template that will be created for the GameServer. This is a standard Kubernetes `PodTemplateSpec`.
+</ParamField>
+
+<Expandable title="Pod Template">
+  The template follows the standard Kubernetes pod specification with `metadata` and `spec` fields. The pod name and namespace will be overwritten to match the GameServer.
+  
+  <ParamField path="spec.template.metadata" type="object">
+    Pod metadata including labels and annotations.
+  </ParamField>
+
+  <ParamField path="spec.template.spec" type="object">
+    Standard Kubernetes pod specification including containers, volumes, etc.
+  </ParamField>
+</Expandable>
+
+### players
+
+<ParamField path="spec.players" type="object">
+  **Alpha Feature** (PlayerTracking flag)
+  
+  Configuration for player tracking features.
+</ParamField>
+
+<Expandable title="Player Configuration">
+  <ParamField path="spec.players.initialCapacity" type="int64">
+    Initial player capacity for this GameServer.
+  </ParamField>
+</Expandable>
+
+### counters
+
+<ParamField path="spec.counters" type="map[string]CounterStatus">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Configuration for tracking int64 counter values. Keys must be declared at GameServer creation time and cannot be added later.
+</ParamField>
+
+<Expandable title="Counter Configuration">
+  Each counter is a key-value pair where the key is the counter name and the value contains:
+  
+  <ParamField path="spec.counters[key].count" type="int64" default="0">
+    Initial count value for the counter.
+  </ParamField>
+
+  <ParamField path="spec.counters[key].capacity" type="int64" default="1000">
+    Maximum capacity for the counter. Setting to max(int64) may lead to issues and is not recommended.
+  </ParamField>
+</Expandable>
+
+### lists
+
+<ParamField path="spec.lists" type="map[string]ListStatus">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Configuration for tracking lists of values (up to 1000 values per list). Keys must be declared at GameServer creation time and cannot be added later.
+</ParamField>
+
+<Expandable title="List Configuration">
+  Each list is a key-value pair where the key is the list name and the value contains:
+  
+  <ParamField path="spec.lists[key].capacity" type="int64" default="1000">
+    Maximum capacity for the list. Maximum value is 1000.
+  </ParamField>
+
+  <ParamField path="spec.lists[key].values" type="array of strings">
+    Initial values for the list. Can be empty.
+  </ParamField>
+</Expandable>
+
+### eviction
+
+<ParamField path="spec.eviction" type="object">
+  Specifies the eviction tolerance of the GameServer.
+</ParamField>
+
+<Expandable title="Eviction Configuration">
+  <ParamField path="spec.eviction.safe" type="string" default="Never">
+    Specifies whether game server supports termination via SIGTERM:
+    
+    - `Always` - Allow eviction for both Cluster Autoscaler and node drain for upgrades
+    - `OnUpgrade` - Allow eviction for upgrades alone
+    - `Never` - Pod should run to completion
+  </ParamField>
+</Expandable>
+
+## Status Fields
+
+The `status` field reflects the current state of the GameServer.
+
+### state
+
+<ResponseField name="status.state" type="string">
+  Current state of the GameServer. Possible values:
+  
+  - `PortAllocation` - Dynamically allocating GameServer is being created, port needs allocation
+  - `Creating` - Before the Pod is being created
+  - `Starting` - Pod is being created but not yet scheduled
+  - `Scheduled` - Pod has been scheduled (has a NodeName)
+  - `RequestReady` - GameServer has declared it is ready
+  - `Ready` - GameServer is ready to accept connections from game clients
+  - `Reserved` - GameServer is reserved and can be allocated but not removed
+  - `Allocated` - GameServer has been allocated to a session
+  - `Shutdown` - GameServer has shutdown, everything needs deletion
+  - `Error` - Something went wrong, cannot be resolved
+  - `Unhealthy` - GameServer has failed health checks
+</ResponseField>
+
+### ports
+
+<ResponseField name="status.ports" type="array">
+  Array of ports with their allocated host ports.
+</ResponseField>
+
+<Expandable title="Status Port Fields">
+  <ResponseField name="status.ports[].name" type="string">
+    Name of the port.
+  </ResponseField>
+
+  <ResponseField name="status.ports[].port" type="int32">
+    The allocated port number (hostPort for most policies, containerPort for None policy).
+  </ResponseField>
+</Expandable>
+
+### address
+
+<ResponseField name="status.address" type="string">
+  Primary address at which the GameServer can be reached.
+</ResponseField>
+
+### addresses
+
+<ResponseField name="status.addresses" type="array">
+  Array of addresses at which the GameServer can be reached. Copy of Node.Status.addresses.
+</ResponseField>
+
+<Expandable title="Address Fields">
+  Each address contains:
+  
+  <ResponseField name="status.addresses[].type" type="string">
+    Type of address (e.g., `InternalIP`, `ExternalIP`, `Hostname`).
+  </ResponseField>
+
+  <ResponseField name="status.addresses[].address" type="string">
+    The address value.
+  </ResponseField>
+</Expandable>
+
+### nodeName
+
+<ResponseField name="status.nodeName" type="string">
+  Name of the Kubernetes node hosting this GameServer.
+</ResponseField>
+
+### reservedUntil
+
+<ResponseField name="status.reservedUntil" type="timestamp">
+  Timestamp until which the GameServer is reserved. Only set when state is `Reserved`.
+</ResponseField>
+
+### players
+
+<ResponseField name="status.players" type="object">
+  **Alpha Feature** (PlayerTracking flag)
+  
+  Current player tracking status.
+</ResponseField>
+
+<Expandable title="Player Status Fields">
+  <ResponseField name="status.players.count" type="int64">
+    Current number of players.
+  </ResponseField>
+
+  <ResponseField name="status.players.capacity" type="int64">
+    Current player capacity.
+  </ResponseField>
+
+  <ResponseField name="status.players.ids" type="array of strings">
+    List of player IDs currently connected.
+  </ResponseField>
+</Expandable>
+
+### counters
+
+<ResponseField name="status.counters" type="map[string]CounterStatus">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Current counter values and capacities.
+</ResponseField>
+
+<Expandable title="Counter Status Fields">
+  <ResponseField name="status.counters[key].count" type="int64">
+    Current count value.
+  </ResponseField>
+
+  <ResponseField name="status.counters[key].capacity" type="int64">
+    Current maximum capacity.
+  </ResponseField>
+</Expandable>
+
+### lists
+
+<ResponseField name="status.lists" type="map[string]ListStatus">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Current list values and capacities.
+</ResponseField>
+
+<Expandable title="List Status Fields">
+  <ResponseField name="status.lists[key].capacity" type="int64">
+    Current maximum capacity.
+  </ResponseField>
+
+  <ResponseField name="status.lists[key].values" type="array of strings">
+    Current list values.
+  </ResponseField>
+</Expandable>
+
+### eviction
+
+<ResponseField name="status.eviction" type="object">
+  Current eviction configuration (may differ from spec if pod annotations override it).
+</ResponseField>
+
+## Lifecycle
+
+The GameServer follows this lifecycle:
+
+1. **PortAllocation/Creating** - Initial creation
+2. **Starting** - Pod is being created
+3. **Scheduled** - Pod is scheduled to a node
+4. **RequestReady** - Game server signals readiness via SDK
+5. **Ready** - Available for allocation
+6. **Reserved** (optional) - Temporarily reserved
+7. **Allocated** - Assigned to a game session
+8. **Shutdown** - Terminating
+
+Terminal states (no recovery):
+- **Shutdown**
+- **Error**
+- **Unhealthy**
+
+## Notes
+
+<Note>
+  Unlike Fleet and other Agones resources, GameServer does not define status as a subresource. This allows changing multiple aspects of a GameServer in a single atomic operation, which is particularly useful for allocation.
+</Note>
+
+<Warning>
+  Counter capacity should not be set to max(int64) as this may lead to issues. See [GitHub issue #3636](https://github.com/googleforgames/agones/issues/3636) for details.
+</Warning>
+
+<Info>
+  Keys for counters and lists must be declared at GameServer creation time and cannot be dynamically added later.
+</Info>

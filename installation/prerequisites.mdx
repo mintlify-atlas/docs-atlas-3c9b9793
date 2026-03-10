@@ -1,0 +1,269 @@
+---
+title: Prerequisites
+description: System requirements and prerequisites for installing Agones
+---
+
+Before installing Agones, ensure your environment meets the following requirements.
+
+## Kubernetes Cluster Requirements
+
+### Kubernetes Version
+
+Agones requires a Kubernetes cluster running version **1.33 or later**. This is the minimum supported version across all cloud providers.
+
+<Note>
+Always check the [official Agones release notes](https://github.com/googleforgames/agones/releases) for the most up-to-date version compatibility information.
+</Note>
+
+### Node Requirements
+
+<Steps>
+  <Step title="Minimum Node Count">
+    At least **4 nodes** in your cluster for production workloads:
+    - 1 node for the `agones-system` node pool (dedicated to Agones controllers)
+    - 1 node for the `agones-metrics` node pool (optional, for metrics collection)
+    - 2+ nodes for game server workloads
+  </Step>
+
+  <Step title="Node Machine Type">
+    Recommended minimum specifications per node:
+    - **4 vCPUs**
+    - **8 GB RAM**
+    - **50 GB disk space**
+    
+    Example machine types:
+    - GKE: `e2-standard-4`
+    - EKS: `t3.xlarge` or `m5.xlarge`
+    - AKS: `Standard_D4s_v3`
+  </Step>
+
+  <Step title="Node Networking">
+    - Public IP addresses for nodes (required for game client connections)
+    - UDP and TCP traffic support
+    - Port range availability for game servers (default: 7000-8000)
+  </Step>
+</Steps>
+
+## Network Requirements
+
+### Firewall Rules
+
+Configure your firewall to allow the following traffic:
+
+```yaml Game Server Ports (UDP)
+Protocol: UDP
+Port Range: 7000-8000 (default, configurable)
+Source: 0.0.0.0/0 (or your specific client IP ranges)
+```
+
+```yaml Allocator Service (TCP)
+Protocol: TCP
+Port: 443
+Source: Your matchmaker service IP ranges
+```
+
+```yaml Ping Service (Optional)
+Protocol: TCP/UDP
+HTTP Port: 80
+UDP Port: 50000
+Source: 0.0.0.0/0 (for health checks)
+```
+
+<Warning>
+Ensure your cloud provider's network security groups or firewall rules allow inbound UDP traffic on the game server port range. This is critical for game clients to connect to your servers.
+</Warning>
+
+## Cloud Provider Requirements
+
+### Google Kubernetes Engine (GKE)
+
+- **Project**: Valid GCP project with billing enabled
+- **APIs**: Enable the following GCP APIs:
+  - Kubernetes Engine API
+  - Compute Engine API
+  - Cloud Resource Manager API
+- **Networking**: VPC with sufficient IP address space
+- **Release Channel**: UNSPECIFIED, RAPID, REGULAR, or STABLE
+- **Workload Identity**: Optional but recommended for production
+
+### Amazon Elastic Kubernetes Service (EKS)
+
+- **AWS Account**: Active AWS account with appropriate permissions
+- **VPC**: VPC with public subnets across multiple availability zones
+- **IAM**: IAM roles and policies for EKS cluster and node groups
+- **Cluster Version**: EKS 1.34 or later
+- **Security Groups**: Configured to allow game server traffic
+
+### Azure Kubernetes Service (AKS)
+
+- **Azure Subscription**: Active Azure subscription
+- **Service Principal**: Service principal with Contributor role (or managed identity)
+- **Resource Group**: Dedicated resource group for the cluster
+- **Kubernetes Version**: AKS supported version >= 1.33
+- **Network Security Groups**: Configured for game server ports
+
+## Installation Tools
+
+You'll need the following tools installed on your local machine:
+
+<CardGroup cols={2}>
+  <Card title="kubectl" icon="code">
+    Kubernetes command-line tool
+    
+    Version 1.33 or later
+    
+    [Install kubectl](https://kubernetes.io/docs/tasks/tools/)
+  </Card>
+
+  <Card title="Helm" icon="chart-simple">
+    Kubernetes package manager
+    
+    Version 3.x required
+    
+    [Install Helm](https://helm.sh/docs/intro/install/)
+  </Card>
+
+  <Card title="Cloud CLI" icon="cloud">
+    Provider-specific CLI tool
+    
+    - gcloud (GKE)
+    - aws (EKS)
+    - az (AKS)
+  </Card>
+
+  <Card title="Terraform" icon="code-branch">
+    Infrastructure as Code (optional)
+    
+    Version 1.0.0 or later
+    
+    [Install Terraform](https://www.terraform.io/downloads)
+  </Card>
+</CardGroup>
+
+## Resource Requirements
+
+### Agones System Components
+
+The Agones system components require the following resources:
+
+```yaml Controller
+Replicas: 2
+CPU: Not specified (burstable)
+Memory: Not specified (burstable)
+Recommended: 1 CPU, 256 MB per replica
+```
+
+```yaml Extensions
+Replicas: 2
+CPU: Not specified (burstable)
+Memory: Not specified (burstable)
+Recommended: 1 CPU, 256 MB per replica
+```
+
+```yaml Allocator
+Replicas: 3
+CPU: Not specified (burstable)
+Memory: Not specified (burstable)
+Recommended: 1 CPU, 256 MB per replica
+```
+
+```yaml Ping Service
+Replicas: 2
+CPU: Not specified (burstable)
+Memory: Not specified (burstable)
+Recommended: 1 CPU, 256 MB per replica
+```
+
+<Note>
+These are the default replica counts. You can adjust them based on your workload and high availability requirements.
+</Note>
+
+## Permissions
+
+### Kubernetes RBAC
+
+Agones requires the following Kubernetes permissions:
+
+- Create and manage Custom Resource Definitions (CRDs)
+- Create and manage Service Accounts
+- Create and manage Roles and ClusterRoles
+- Create and manage ValidatingWebhookConfiguration and MutatingWebhookConfiguration
+- Manage Pods, Services, and other core resources
+
+<Warning>
+The installing user must have cluster-admin privileges or equivalent permissions to install Agones.
+</Warning>
+
+### Cloud Provider Permissions
+
+Depending on your installation method, you may need:
+
+- **GKE**: `roles/container.admin` or equivalent
+- **EKS**: IAM permissions to create EKS clusters and node groups
+- **AKS**: `Contributor` role on the subscription or resource group
+
+## Node Pool Configuration
+
+### Dedicated Node Pools
+
+For production deployments, Agones recommends using dedicated node pools:
+
+<Steps>
+  <Step title="agones-system Pool">
+    Dedicated to Agones control plane components
+    
+    **Taint**: `agones.dev/agones-system=true:NoExecute`
+    
+    **Label**: `agones.dev/agones-system=true`
+    
+    **Node Count**: 1 (minimum)
+  </Step>
+
+  <Step title="agones-metrics Pool (Optional)">
+    Dedicated to metrics and monitoring
+    
+    **Taint**: `agones.dev/agones-metrics=true:NoExecute`
+    
+    **Label**: `agones.dev/agones-metrics=true`
+    
+    **Node Count**: 1
+  </Step>
+
+  <Step title="Game Server Pool">
+    Runs actual game server workloads
+    
+    **No special taints**
+    
+    **Tag**: `game-server` (for firewall rules)
+    
+    **Node Count**: 2+ (scales with demand)
+  </Step>
+</Steps>
+
+## Validation Checklist
+
+Before proceeding with installation, verify:
+
+- [ ] Kubernetes cluster is running version 1.33+
+- [ ] At least 4 nodes available in the cluster
+- [ ] Node networking supports public IPs
+- [ ] Firewall rules allow UDP traffic on ports 7000-8000
+- [ ] kubectl is configured to access your cluster
+- [ ] Helm 3.x is installed
+- [ ] You have cluster-admin or equivalent permissions
+- [ ] Cloud provider CLI is installed and authenticated
+- [ ] Sufficient resource quotas for Agones components
+
+## Next Steps
+
+Once you've verified all prerequisites are met:
+
+<CardGroup cols={2}>
+  <Card title="Create a Cluster" href="/installation/creating-cluster" icon="server">
+    Set up a Kubernetes cluster for Agones
+  </Card>
+
+  <Card title="Install Agones" href="/installation/install-agones" icon="download">
+    Install Agones on your cluster
+  </Card>
+</CardGroup>

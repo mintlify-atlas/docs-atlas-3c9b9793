@@ -1,0 +1,176 @@
+---
+title: Introduction to Agones
+description: Learn how Agones enables hosting, running, and scaling dedicated game servers on Kubernetes
+---
+
+## What is Agones?
+
+Agones is a library for hosting, running, and scaling [dedicated game servers](https://en.wikipedia.org/wiki/Game_server#Dedicated_server) on [Kubernetes](https://kubernetes.io). Built on top of Kubernetes' powerful orchestration capabilities, Agones provides native support for managing game server workloads at scale.
+
+<Note>
+  The name "Agones" is derived from the Greek word *agōn* which roughly translates to "contest", "competition at games" and "gathering".
+</Note>
+
+## Why Agones?
+
+Traditional game server infrastructure often relies on bespoke or proprietary cluster management solutions. Agones replaces these with a standardized, cloud-native approach by:
+
+- Extending Kubernetes with custom resources specifically designed for game servers
+- Providing native Kubernetes APIs for game server lifecycle management
+- Enabling standard Kubernetes tooling to work seamlessly with game servers
+- Allowing matchmakers to interact directly with Agones via the Kubernetes API
+
+## Core Concepts
+
+Agones introduces several Kubernetes Custom Resources to manage game servers:
+
+<CardGroup cols={2}>
+  <Card title="GameServer" icon="server">
+    A single dedicated game server instance running in a container with lifecycle management and health checking
+  </Card>
+  
+  <Card title="Fleet" icon="layer-group">
+    A set of warm GameServers kept ready for allocation, similar to Kubernetes Deployments
+  </Card>
+  
+  <Card title="GameServerAllocation" icon="hand-pointer">
+    Mechanism to allocate a GameServer from a Fleet for player matchmaking
+  </Card>
+  
+  <Card title="FleetAutoscaler" icon="chart-line">
+    Automatically scales Fleet replicas based on load, integrating with Kubernetes cluster autoscaling
+  </Card>
+</CardGroup>
+
+## Major Features
+
+### Declarative Configuration
+
+Define game servers using standard Kubernetes YAML manifests or programmatically via the Kubernetes API:
+
+```yaml gameserver.yaml
+apiVersion: agones.dev/v1
+kind: GameServer
+metadata:
+  generateName: simple-game-server-
+spec:
+  ports:
+    - name: default
+      portPolicy: Dynamic
+      containerPort: 7654
+  template:
+    spec:
+      containers:
+        - name: simple-game-server
+          image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+          resources:
+            requests:
+              memory: 64Mi
+              cpu: 20m
+```
+
+### Fleet Management
+
+Manage large sets of game servers as a single unit with rolling updates and configurable scheduling:
+
+```yaml fleet.yaml
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  name: simple-game-server
+spec:
+  replicas: 2
+  template:
+    spec:
+      ports:
+        - name: default
+          containerPort: 7654
+      template:
+        spec:
+          containers:
+            - name: simple-game-server
+              image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+```
+
+### Lifecycle Management
+
+Agones manages the complete lifecycle of game servers:
+
+- **Health checking**: Continuous monitoring of game server health
+- **State management**: Track servers through Ready, Allocated, and Shutdown states  
+- **Connection information**: Automatic exposure of IP addresses and ports
+- **Graceful shutdown**: Coordinated termination when games complete
+
+### Autoscaling
+
+Fleet autoscalers automatically adjust capacity based on:
+
+- Buffer-based scaling (maintain a percentage of ready servers)
+- Webhook-based custom policies
+- Counter and list-based metrics
+- Schedule-based scaling
+
+### SDK Integration
+
+Game servers integrate with Agones using official SDKs available in multiple languages:
+
+<CardGroup cols={3}>
+  <Card title="Go" />
+  <Card title="C++" />
+  <Card title="C#" />
+  <Card title="Node.js" />
+  <Card title="Rust" />
+  <Card title="Unity" />
+</CardGroup>
+
+## Architecture Overview
+
+Agones consists of several components:
+
+- **Agones Controller**: Manages GameServer, Fleet, and related resource lifecycles
+- **Agones Extensions**: Handles webhooks and extended functionality
+- **Agones Allocator**: High-performance game server allocation service
+- **SDK Server**: Sidecar container that enables game servers to communicate with Agones
+
+## Use Cases
+
+Agones is ideal for:
+
+- **Multiplayer game servers**: FPS, MOBA, battle royale, and other real-time multiplayer games
+- **Session-based games**: Match-based games requiring dedicated server instances
+- **Hybrid cloud deployments**: Running game servers across multiple cloud providers
+- **Development and testing**: Consistent local and production environments
+
+## Community and Support
+
+Agones is an open-source project under the Apache 2.0 license, hosted by Google for Games:
+
+<CardGroup cols={2}>
+  <Card title="Slack Community" icon="slack" href="https://join.slack.com/t/agones/shared_invite/zt-2mg1j7ddw-0QYA9IAvFFRKw51ZBK6mkQ">
+    Join the Agones Slack workspace
+  </Card>
+  
+  <Card title="GitHub Repository" icon="github" href="https://github.com/googleforgames/agones">
+    View source code and contribute
+  </Card>
+  
+  <Card title="Mailing List" icon="envelope" href="https://groups.google.com/forum/#!forum/agones-discuss">
+    Subscribe to agones-discuss
+  </Card>
+  
+  <Card title="Twitter" icon="twitter" href="https://twitter.com/agonesdev">
+    Follow @agonesdev for updates
+  </Card>
+</CardGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart Guide" icon="rocket" href="/quickstart">
+    Deploy your first game server in minutes
+  </Card>
+  
+  <Card title="Installation" icon="download" href="/installation">
+    Install Agones on your Kubernetes cluster
+  </Card>
+</CardGroup>

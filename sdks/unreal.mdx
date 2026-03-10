@@ -1,0 +1,246 @@
+---
+title: "Unreal SDK"
+description: "Unreal Engine client SDK for Agones game servers"
+---
+
+# Unreal SDK
+
+The Unreal SDK provides a plugin for Unreal Engine game servers with both C++ and Blueprint support.
+
+## Installation
+
+### Plugin Installation
+
+1. Download the Agones Unreal Plugin from [Agones releases](https://github.com/googleforgames/agones/releases)
+2. Extract to your project's `Plugins` folder:
+   ```
+   YourProject/Plugins/Agones/
+   ```
+3. Enable the plugin in Unreal Editor:
+   - **Edit > Plugins**
+   - Search for "Agones"
+   - Enable the plugin
+   - Restart the editor
+
+### Building from Source
+
+```bash
+git clone https://github.com/googleforgames/agones.git
+cp -r agones/sdks/unreal YourProject/Plugins/Agones
+```
+
+## Quick Start (C++)
+
+```cpp GameServerManager.cpp
+#include "AgonesComponent.h"
+#include "GameFramework/Actor.h"
+
+class AGameServerManager : public AActor
+{
+private:
+    UAgonesComponent* AgonesSDK;
+    
+public:
+    virtual void BeginPlay() override
+    {
+        Super::BeginPlay();
+        
+        // Get Agones component
+        AgonesSDK = FindComponentByClass<UAgonesComponent>();
+        
+        if (AgonesSDK)
+        {
+            // Connect to SDK
+            AgonesSDK->Connect();
+            
+            // Mark as ready
+            AgonesSDK->Ready();
+            UE_LOG(LogTemp, Log, TEXT("Server marked as Ready"));
+            
+            // Start health checking
+            GetWorld()->GetTimerManager().SetTimer(
+                HealthTimerHandle,
+                this,
+                &AGameServerManager::SendHealth,
+                2.0f,
+                true
+            );
+            
+            // Get GameServer info
+            FGameServerResponse GameServer;
+            AgonesSDK->GameServer(GameServer);
+            UE_LOG(LogTemp, Log, TEXT("GameServer: %s"), *GameServer.ObjectMeta.Name);
+        }
+    }
+    
+    void SendHealth()
+    {
+        if (AgonesSDK)
+        {
+            AgonesSDK->Health();
+        }
+    }
+    
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override
+    {
+        if (AgonesSDK)
+        {
+            AgonesSDK->Shutdown();
+        }
+        Super::EndPlay(EndPlayReason);
+    }
+    
+private:
+    FTimerHandle HealthTimerHandle;
+};
+```
+
+## Quick Start (Blueprints)
+
+1. Add **AgonesComponent** to your GameMode or GameInstance
+2. In **BeginPlay**:
+   - Call **Connect**
+   - Call **Ready**
+   - Set a timer to call **Health** every 2 seconds
+3. In **EndPlay**:
+   - Call **Shutdown**
+
+## SDK Reference (C++)
+
+### Agones Component
+
+Add to your Actor:
+
+```cpp
+UAgonesComponent* AgonesSDK = CreateDefaultSubobject<UAgonesComponent>(TEXT("AgonesSDK"));
+```
+
+### Connection
+
+```cpp
+void Connect();
+```
+
+### Lifecycle Methods
+
+```cpp
+void Ready();
+void Shutdown();
+void Allocate();
+void Reserve(int64 Seconds);
+```
+
+### Health Checking
+
+```cpp
+void Health();
+```
+
+Use a timer:
+
+```cpp
+GetWorld()->GetTimerManager().SetTimer(
+    TimerHandle,
+    this,
+    &AMyClass::SendHealth,
+    2.0f,  // Interval in seconds
+    true   // Loop
+);
+```
+
+### Metadata
+
+```cpp
+void SetLabel(FString Key, FString Value);
+void SetAnnotation(FString Key, FString Value);
+```
+
+### State Monitoring
+
+```cpp
+void GameServer(FGameServerResponse& GameServerResponse);
+void WatchGameServer(TFunction<void(FGameServerResponse)> Callback);
+```
+
+## Blueprint Nodes
+
+The Unreal SDK provides Blueprint nodes for all SDK functions:
+
+- **Connect** - Connect to SDK server
+- **Ready** - Mark server as ready
+- **Health** - Send health ping
+- **Shutdown** - Shutdown server
+- **Allocate** - Self-allocate
+- **Reserve** - Reserve for duration
+- **Set Label** - Set metadata label
+- **Set Annotation** - Set metadata annotation
+- **Get Game Server** - Get current state
+- **Watch Game Server** - Watch for changes
+
+## Alpha Features (Blueprints)
+
+- **Player Connect**
+- **Player Disconnect**
+- **Is Player Connected**
+- **Get Connected Players**
+- **Get Player Count**
+- **Get Player Capacity**
+- **Set Player Capacity**
+
+## Beta Features
+
+### Counters (Blueprints)
+
+- **Get Counter**
+- **Update Counter**
+
+### Lists (Blueprints)
+
+- **Get List**
+- **Update List**
+- **Add List Value**
+- **Remove List Value**
+
+## Testing in Editor
+
+<Warning>
+  The SDK requires a connection to the Agones sidecar. You cannot test in the Unreal Editor. Use conditional compilation or build for Linux server.
+</Warning>
+
+## Best Practices
+
+<Accordion title="Add AgonesComponent to GameMode or GameInstance">
+  This ensures it persists across level transitions.
+</Accordion>
+
+<Accordion title="Use timers for health checks">
+  Unreal's timer system is more efficient than Tick.
+</Accordion>
+
+<Accordion title="Call Shutdown in EndPlay">
+  Ensure cleanup when the game ends.
+</Accordion>
+
+<Accordion title="Check for null">
+  Always verify the component exists before calling methods.
+</Accordion>
+
+## Dedicated Server Build
+
+When building for Linux server:
+
+1. Set target platform to **Linux**
+2. Select **Server** build configuration
+3. Package the project
+4. Build Docker image with the packaged server
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="C++ SDK" icon="c" href="/sdks/cpp">
+    For non-Unreal C++ servers
+  </Card>
+  <Card title="SDK Overview" icon="book" href="/sdks/overview">
+    Compare all available SDKs
+  </Card>
+</CardGroup>

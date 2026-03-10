@@ -1,0 +1,411 @@
+---
+title: "REST API"
+description: "Language-agnostic HTTP interface for Agones game servers"
+---
+
+# REST API
+
+The REST API provides a language-agnostic HTTP interface to the Agones SDK, allowing integration from any language or tool that can make HTTP requests.
+
+## Base URL
+
+The SDK server exposes an HTTP gateway on port `9358` by default:
+
+```
+http://localhost:9358
+```
+
+This port is configured via the `AGONES_SDK_HTTP_PORT` environment variable.
+
+## Authentication
+
+No authentication is required. The SDK server only listens on localhost.
+
+## Endpoints
+
+### Mark Ready
+
+```http
+POST /ready
+```
+
+Marks the game server as ready to accept player connections.
+
+**Example:**
+
+```bash curl
+curl -X POST http://localhost:9358/ready
+```
+
+```python Python
+import requests
+response = requests.post('http://localhost:9358/ready')
+print(response.status_code)
+```
+
+### Health Check
+
+```http
+POST /health
+```
+
+Sends a health ping to indicate the server is healthy.
+
+**Example:**
+
+```bash curl
+curl -X POST http://localhost:9358/health
+```
+
+### Shutdown
+
+```http
+POST /shutdown
+```
+
+Gracefully shuts down the game server.
+
+**Example:**
+
+```bash
+curl -X POST http://localhost:9358/shutdown
+```
+
+### Allocate
+
+```http
+POST /allocate
+```
+
+Self-allocates the game server for a game session.
+
+**Example:**
+
+```bash
+curl -X POST http://localhost:9358/allocate
+```
+
+### Reserve
+
+```http
+POST /reserve
+Content-Type: application/json
+
+{
+  "seconds": 30
+}
+```
+
+Reserves the game server for the specified number of seconds.
+
+**Example:**
+
+```bash
+curl -X POST http://localhost:9358/reserve \
+  -H "Content-Type: application/json" \
+  -d '{"seconds": 30}'
+```
+
+### Get GameServer
+
+```http
+GET /gameserver
+```
+
+Retrieves the current GameServer state.
+
+**Example:**
+
+```bash
+curl http://localhost:9358/gameserver
+```
+
+**Response:**
+
+```json
+{
+  "object_meta": {
+    "name": "simple-game-server-7r8nx",
+    "namespace": "default",
+    "uid": "...",
+    "creation_timestamp": "..."
+  },
+  "status": {
+    "state": "Ready",
+    "address": "192.168.1.10",
+    "ports": [
+      {
+        "name": "default",
+        "port": 7654
+      }
+    ]
+  }
+}
+```
+
+### Watch GameServer
+
+```http
+GET /watch/gameserver
+```
+
+Opens a streaming connection that sends GameServer updates.
+
+**Example:**
+
+```bash
+curl http://localhost:9358/watch/gameserver
+```
+
+<Note>
+  This endpoint returns a stream of newline-delimited JSON objects.
+</Note>
+
+### Set Label
+
+```http
+PUT /metadata/label
+Content-Type: application/json
+
+{
+  "key": "my-label",
+  "value": "my-value"
+}
+```
+
+**Example:**
+
+```bash
+curl -X PUT http://localhost:9358/metadata/label \
+  -H "Content-Type: application/json" \
+  -d '{"key": "map", "value": "desert"}'
+```
+
+### Set Annotation
+
+```http
+PUT /metadata/annotation
+Content-Type: application/json
+
+{
+  "key": "my-annotation",
+  "value": "my-value"
+}
+```
+
+**Example:**
+
+```bash
+curl -X PUT http://localhost:9358/metadata/annotation \
+  -H "Content-Type: application/json" \
+  -d '{"key": "version", "value": "1.2.3"}'
+```
+
+## Alpha Endpoints
+
+### Player Connect
+
+```http
+POST /alpha/player/connect
+Content-Type: application/json
+
+{
+  "playerID": "player-123"
+}
+```
+
+### Player Disconnect
+
+```http
+POST /alpha/player/disconnect
+Content-Type: application/json
+
+{
+  "playerID": "player-123"
+}
+```
+
+### Is Player Connected
+
+```http
+GET /alpha/player/connected/{playerID}
+```
+
+### Get Connected Players
+
+```http
+GET /alpha/player/connected
+```
+
+### Get Player Count
+
+```http
+GET /alpha/player/count
+```
+
+### Get Player Capacity
+
+```http
+GET /alpha/player/capacity
+```
+
+### Set Player Capacity
+
+```http
+PUT /alpha/player/capacity
+Content-Type: application/json
+
+{
+  "count": 100
+}
+```
+
+## Beta Endpoints
+
+### Get Counter
+
+```http
+GET /beta/counters/{key}
+```
+
+### Update Counter
+
+```http
+PUT /beta/counters/{key}
+Content-Type: application/json
+
+{
+  "count": 5,
+  "capacity": 10
+}
+```
+
+### Get List
+
+```http
+GET /beta/lists/{key}
+```
+
+### Update List
+
+```http
+PUT /beta/lists/{key}
+Content-Type: application/json
+
+{
+  "values": ["item1", "item2"],
+  "capacity": 100
+}
+```
+
+### Add List Value
+
+```http
+POST /beta/lists/{key}/values
+Content-Type: application/json
+
+{
+  "value": "new-item"
+}
+```
+
+### Remove List Value
+
+```http
+DELETE /beta/lists/{key}/values/{value}
+```
+
+## Complete Example (Python)
+
+```python server.py
+import requests
+import time
+import threading
+
+SDK_URL = 'http://localhost:9358'
+
+def health_check():
+    """Send health checks every 2 seconds"""
+    while True:
+        try:
+            requests.post(f'{SDK_URL}/health')
+        except Exception as e:
+            print(f'Health check failed: {e}')
+        time.sleep(2)
+
+def main():
+    # Mark as ready
+    response = requests.post(f'{SDK_URL}/ready')
+    print(f'Ready status: {response.status_code}')
+    
+    # Start health checking in background
+    health_thread = threading.Thread(target=health_check, daemon=True)
+    health_thread.start()
+    
+    # Get GameServer info
+    response = requests.get(f'{SDK_URL}/gameserver')
+    gameserver = response.json()
+    print(f"Server name: {gameserver['object_meta']['name']}")
+    print(f"Server state: {gameserver['status']['state']}")
+    
+    # Set a label
+    requests.put(f'{SDK_URL}/metadata/label', json={
+        'key': 'map',
+        'value': 'desert'
+    })
+    
+    # Run game server logic
+    time.sleep(60)
+    
+    # Shutdown
+    requests.post(f'{SDK_URL}/shutdown')
+
+if __name__ == '__main__':
+    main()
+```
+
+## Error Handling
+
+All endpoints return:
+
+- **200 OK** - Success
+- **400 Bad Request** - Invalid request body
+- **500 Internal Server Error** - SDK error
+
+Check the response status code:
+
+```bash
+if response.status_code == 200:
+    print('Success')
+else:
+    print(f'Error: {response.status_code}')
+```
+
+## Best Practices
+
+<Accordion title="Use native SDK when possible">
+  The REST API has higher overhead than native gRPC SDKs. Use language-specific SDKs for better performance.
+</Accordion>
+
+<Accordion title="Handle connection errors">
+  The SDK server may not be available immediately. Retry with backoff.
+</Accordion>
+
+<Accordion title="Keep health check interval reasonable">
+  Send health pings every 2-5 seconds, not more frequently.
+</Accordion>
+
+<Accordion title="Use proper HTTP client libraries">
+  Don't parse raw HTTP responses manually - use libraries like `requests` (Python), `axios` (JavaScript), etc.
+</Accordion>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="SDK Overview" icon="book" href="/sdks/overview">
+    Compare all available SDKs
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/sdk-overview">
+    Complete SDK API documentation
+  </Card>
+</CardGroup>

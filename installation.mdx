@@ -1,0 +1,489 @@
+---
+title: Installation
+description: Install Agones on your Kubernetes cluster using Helm, Terraform, or YAML manifests
+---
+
+Agones can be installed on any Kubernetes cluster version 1.27 or later. This guide covers installation methods and configuration options for different environments.
+
+## Prerequisites
+
+Before installing Agones, ensure you have:
+
+- **Kubernetes cluster** running version 1.27 or later
+- **kubectl** configured with cluster access and sufficient permissions
+- **Cluster resources**: Minimum 3 nodes with 2 CPU and 4GB RAM per node
+- **Port range**: UDP/TCP ports 7000-8000 available (configurable)
+
+<Warning>
+  Agones requires privileged access to manage game server pods and network configuration. Ensure you have cluster-admin or equivalent permissions.
+</Warning>
+
+## Installation Methods
+
+Choose the installation method that best fits your workflow:
+
+<CardGroup cols={3}>
+  <Card title="Helm" icon="helm">
+    Recommended for most users. Provides easy configuration and upgrades.
+  </Card>
+  
+  <Card title="Terraform" icon="terraform">
+    Infrastructure as Code approach for automated deployments.
+  </Card>
+  
+  <Card title="YAML" icon="file">
+    Direct manifest installation for custom workflows.
+  </Card>
+</CardGroup>
+
+## Install with Helm
+
+Helm is the recommended installation method, offering the easiest setup and configuration experience.
+
+<Steps>
+  <Step title="Add the Agones Helm repository">
+    ```bash
+    helm repo add agones https://agones.dev/chart/stable
+    helm repo update
+    ```
+  </Step>
+
+  <Step title="Install Agones">
+    Install Agones with default configuration:
+    
+    ```bash
+    helm install agones agones/agones \
+      --namespace agones-system \
+      --create-namespace
+    ```
+    
+    This installs Agones version 1.57.0-dev from the stable repository.
+  </Step>
+
+  <Step title="Verify installation">
+    Check that all Agones components are running:
+    
+    ```bash
+    kubectl get pods -n agones-system
+    ```
+    
+    You should see:
+    - `agones-controller` (2 replicas)
+    - `agones-extensions` (2 replicas)
+    - `agones-allocator` (3 replicas)
+    - `agones-ping` (2 replicas)
+  </Step>
+</Steps>
+
+### Helm Configuration Options
+
+Customize your installation using Helm values:
+
+<CodeGroup>
+```bash Custom port range
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --set gameservers.minPort=10000 \
+  --set gameservers.maxPort=20000
+```
+
+```bash Disable Prometheus metrics
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --set agones.metrics.prometheusEnabled=false
+```
+
+```bash Custom image registry
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --set agones.image.registry=my-registry.example.com
+```
+
+```bash Enable feature gates
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --set agones.featureGates="CountsAndLists=true"
+```
+</CodeGroup>
+
+### Using a values file
+
+For complex configurations, create a `values.yaml` file:
+
+```yaml values.yaml
+agones:
+  image:
+    registry: us-docker.pkg.dev/agones-images/release
+    tag: 1.57.0-dev
+  
+  metrics:
+    prometheusEnabled: true
+    stackdriverEnabled: false
+  
+  controller:
+    logLevel: info
+    replicas: 2
+    resources:
+      requests:
+        cpu: 1
+        memory: 256Mi
+  
+  allocator:
+    replicas: 3
+    service:
+      serviceType: LoadBalancer
+
+gameservers:
+  namespaces:
+    - default
+    - game-servers
+  minPort: 7000
+  maxPort: 8000
+```
+
+Install with your custom values:
+
+```bash
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --values values.yaml
+```
+
+### Common Helm values
+
+| Parameter | Description | Default |
+|-----------|-------------|--------|
+| `agones.image.tag` | Agones version to install | `1.57.0-dev` |
+| `agones.controller.replicas` | Number of controller replicas | `2` |
+| `agones.allocator.replicas` | Number of allocator replicas | `3` |
+| `agones.featureGates` | Comma-separated feature gates | `""` |
+| `gameservers.minPort` | Minimum game server port | `7000` |
+| `gameservers.maxPort` | Maximum game server port | `8000` |
+| `agones.metrics.prometheusEnabled` | Enable Prometheus metrics | `true` |
+
+For a complete list of configuration options, see the [Helm chart values.yaml](https://github.com/googleforgames/agones/blob/main/install/helm/agones/values.yaml).
+
+## Install with Terraform
+
+Terraform modules are available for automated infrastructure provisioning.
+
+### Terraform + Helm
+
+The `helm3` module installs Agones using the Terraform Helm provider:
+
+```hcl main.tf
+terraform {
+  required_version = ">= 1.0.0"
+  required_providers {
+    helm = {
+      version = "~> 2.3"
+      source  = "hashicorp/helm"
+    }
+  }
+}
+
+provider "helm" {
+  kubernetes {
+    host                   = var.kubernetes_host
+    token                  = var.kubernetes_token
+    cluster_ca_certificate = base64decode(var.cluster_ca_certificate)
+  }
+}
+
+module "agones" {
+  source = "git::https://github.com/googleforgames/agones.git//install/terraform/modules/helm3"
+
+  agones_version       = "1.57.0-dev"
+  host                 = var.kubernetes_host
+  token                = var.kubernetes_token
+  cluster_ca_certificate = var.cluster_ca_certificate
+  
+  gameserver_minPort   = 7000
+  gameserver_maxPort   = 8000
+  
+  set_values = [
+    {
+      name  = "agones.controller.logLevel"
+      value = "info"
+      type  = "string"
+    }
+  ]
+}
+```
+
+Apply the configuration:
+
+```bash
+terraform init
+terraform plan
+terraform apply
+```
+
+### Cloud-specific Terraform modules
+
+Agones provides Terraform modules for major cloud providers:
+
+<CardGroup cols={3}>
+  <Card title="Google Cloud (GKE)" icon="google">
+    Modules for both standard GKE and GKE Autopilot
+  </Card>
+  
+  <Card title="AWS (EKS)" icon="aws">
+    EKS cluster provisioning with Agones
+  </Card>
+  
+  <Card title="Azure (AKS)" icon="microsoft">
+    AKS cluster setup and Agones installation
+  </Card>
+</CardGroup>
+
+These modules are located in `install/terraform/modules/` and handle:
+- Kubernetes cluster creation
+- Network configuration
+- Node pool setup
+- Agones installation
+
+For detailed usage, see the respective module documentation:
+- [GKE module](https://github.com/googleforgames/agones/tree/main/install/terraform/modules/gke)
+- [EKS module](https://github.com/googleforgames/agones/tree/main/install/terraform/modules/eks)
+- [AKS module](https://github.com/googleforgames/agones/tree/main/install/terraform/modules/aks)
+
+## Install with YAML
+
+For direct Kubernetes manifest installation:
+
+<Steps>
+  <Step title="Download the install manifest">
+    ```bash
+    kubectl create namespace agones-system
+    kubectl apply -f https://raw.githubusercontent.com/googleforgames/agones/release-1.57.0/install/yaml/install.yaml
+    ```
+  </Step>
+
+  <Step title="Verify installation">
+    ```bash
+    kubectl get pods -n agones-system
+    kubectl get crds | grep agones
+    ```
+  </Step>
+</Steps>
+
+<Note>
+  YAML installation uses default configuration. For customization, download the manifest, modify it, and apply:
+  
+  ```bash
+  curl -L https://raw.githubusercontent.com/googleforgames/agones/release-1.57.0/install/yaml/install.yaml > agones.yaml
+  # Edit agones.yaml as needed
+  kubectl apply -f agones.yaml
+  ```
+</Note>
+
+## Post-Installation Configuration
+
+### Configure game server namespaces
+
+By default, Agones watches the `default` namespace. To enable additional namespaces:
+
+```bash
+helm upgrade agones agones/agones \
+  --namespace agones-system \
+  --reuse-values \
+  --set gameservers.namespaces='{default,game-servers,production}'
+```
+
+### Configure firewall rules
+
+Ensure your firewall allows traffic on the game server port range:
+
+<CodeGroup>
+```bash GKE
+gcloud compute firewall-rules create game-server-firewall \
+  --allow udp:7000-8000 \
+  --target-tags game-server \
+  --source-ranges 0.0.0.0/0
+```
+
+```bash AWS (Security Group)
+aws ec2 authorize-security-group-ingress \
+  --group-id sg-xxxxx \
+  --protocol udp \
+  --port 7000-8000 \
+  --cidr 0.0.0.0/0
+```
+
+```bash Azure (NSG)
+az network nsg rule create \
+  --resource-group myResourceGroup \
+  --nsg-name myNSG \
+  --name AllowGameServers \
+  --priority 100 \
+  --direction Inbound \
+  --protocol Udp \
+  --destination-port-ranges 7000-8000 \
+  --access Allow
+```
+</CodeGroup>
+
+### Enable monitoring
+
+Agones exposes Prometheus metrics by default. To scrape metrics:
+
+```yaml prometheus-config.yaml
+scrape_configs:
+  - job_name: 'agones'
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - agones-system
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_agones_dev_role]
+        action: keep
+        regex: (controller|allocator)
+```
+
+## Upgrading Agones
+
+### Upgrade with Helm
+
+```bash
+helm repo update
+helm upgrade agones agones/agones \
+  --namespace agones-system \
+  --reuse-values
+```
+
+<Warning>
+  Always review the [changelog](https://github.com/googleforgames/agones/blob/main/CHANGELOG.md) before upgrading. Some versions may include breaking changes.
+</Warning>
+
+### Upgrade with Terraform
+
+Update the `agones_version` variable and run:
+
+```bash
+terraform plan
+terraform apply
+```
+
+## Uninstalling Agones
+
+<Tabs>
+  <Tab title="Helm">
+    ```bash
+    helm uninstall agones --namespace agones-system
+    kubectl delete namespace agones-system
+    ```
+  </Tab>
+  
+  <Tab title="Terraform">
+    ```bash
+    terraform destroy
+    ```
+  </Tab>
+  
+  <Tab title="YAML">
+    ```bash
+    kubectl delete -f install.yaml
+    kubectl delete namespace agones-system
+    ```
+  </Tab>
+</Tabs>
+
+<Warning>
+  Uninstalling Agones will not automatically delete GameServer pods. Delete all GameServers and Fleets before uninstalling:
+  
+  ```bash
+  kubectl delete fleets --all --all-namespaces
+  kubectl delete gameservers --all --all-namespaces
+  ```
+</Warning>
+
+## Platform-Specific Guides
+
+For detailed installation instructions on specific platforms:
+
+<CardGroup cols={2}>
+  <Card title="Google Kubernetes Engine" icon="google" href="/installation/gke">
+    Install Agones on GKE or GKE Autopilot
+  </Card>
+  
+  <Card title="Amazon EKS" icon="aws" href="/installation/eks">
+    Install Agones on Amazon EKS
+  </Card>
+  
+  <Card title="Azure AKS" icon="microsoft" href="/installation/aks">
+    Install Agones on Azure Kubernetes Service
+  </Card>
+  
+  <Card title="Local Development" icon="laptop" href="/installation/local">
+    Install Agones on Minikube, kind, or Docker Desktop
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Installation fails with RBAC errors">
+    Ensure you have cluster-admin permissions:
+    ```bash
+    kubectl create clusterrolebinding cluster-admin-binding \
+      --clusterrole=cluster-admin \
+      --user=$(gcloud config get-value account)
+    ```
+  </Accordion>
+
+  <Accordion title="Pods fail to start with ImagePullBackOff">
+    If using a private registry, configure image pull secrets:
+    ```bash
+    kubectl create secret docker-registry agones-pull-secret \
+      --docker-server=your-registry.com \
+      --docker-username=your-username \
+      --docker-password=your-password \
+      --namespace=agones-system
+    
+    helm upgrade agones agones/agones \
+      --namespace agones-system \
+      --set agones.image.controller.pullSecret=agones-pull-secret
+    ```
+  </Accordion>
+
+  <Accordion title="Agones controller cannot create GameServers">
+    Check controller logs:
+    ```bash
+    kubectl logs -n agones-system -l app=agones,agones.dev/role=controller
+    ```
+    
+    Verify CustomResourceDefinitions are installed:
+    ```bash
+    kubectl get crds | grep agones.dev
+    ```
+  </Accordion>
+
+  <Accordion title="Port conflicts on nodes">
+    If the default port range (7000-8000) conflicts with existing services, change it during installation:
+    ```bash
+    helm install agones agones/agones \
+      --namespace agones-system \
+      --set gameservers.minPort=10000 \
+      --set gameservers.maxPort=20000
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart Guide" icon="rocket" href="/quickstart">
+    Deploy your first game server
+  </Card>
+  
+  <Card title="Configuration Reference" icon="gear" href="/reference/configuration">
+    Explore all configuration options
+  </Card>
+</CardGroup>

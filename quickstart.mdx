@@ -1,80 +1,382 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart Guide
+description: Deploy your first game server on Agones in minutes
 ---
 
-## Get started in three steps
+This guide walks you through deploying a simple game server on Agones, from installation to connecting to your first game server instance.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+Before you begin, ensure you have:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 2: Deploy your changes
-
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
-
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+- A Kubernetes cluster (1.27+) with at least 3 nodes
+- `kubectl` configured to access your cluster
+- Sufficient permissions to create namespaces and custom resources
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  For local development, you can use [Minikube](https://minikube.sigs.k8s.io/), [kind](https://kind.sigs.k8s.io/), or [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 </Note>
+
+## Installation
+
+<Steps>
+  <Step title="Create the Agones namespace">
+    First, create a dedicated namespace for Agones system components:
+    
+    ```bash
+    kubectl create namespace agones-system
+    ```
+  </Step>
+
+  <Step title="Install Agones using Helm">
+    Add the Agones Helm repository and install the latest stable release:
+    
+    ```bash
+    helm repo add agones https://agones.dev/chart/stable
+    helm repo update
+    helm install agones --namespace agones-system --create-namespace agones/agones
+    ```
+    
+    <Note>
+      The installation typically takes 2-3 minutes. Agones will create several deployments including the controller, allocator, and extensions components.
+    </Note>
+  </Step>
+
+  <Step title="Verify the installation">
+    Check that all Agones pods are running:
+    
+    ```bash
+    kubectl get pods -n agones-system
+    ```
+    
+    You should see output similar to:
+    
+    ```
+    NAME                                 READY   STATUS    RESTARTS   AGE
+    agones-allocator-xxx                 1/1     Running   0          2m
+    agones-allocator-yyy                 1/1     Running   0          2m
+    agones-controller-xxx                1/1     Running   0          2m
+    agones-controller-yyy                1/1     Running   0          2m
+    agones-extensions-xxx                1/1     Running   0          2m
+    agones-extensions-yyy                1/1     Running   0          2m
+    agones-ping-xxx                      1/1     Running   0          2m
+    agones-ping-yyy                      1/1     Running   0          2m
+    ```
+  </Step>
+</Steps>
+
+## Deploy Your First GameServer
+
+Now let's deploy a simple game server to verify everything works.
+
+<Steps>
+  <Step title="Create a GameServer resource">
+    Create a file named `gameserver.yaml` with the following content:
+    
+    ```yaml gameserver.yaml
+    apiVersion: agones.dev/v1
+    kind: GameServer
+    metadata:
+      generateName: simple-game-server-
+    spec:
+      ports:
+        - name: default
+          portPolicy: Dynamic
+          containerPort: 7654
+      template:
+        spec:
+          containers:
+            - name: simple-game-server
+              image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+              resources:
+                requests:
+                  memory: 64Mi
+                  cpu: 20m
+                limits:
+                  memory: 64Mi
+                  cpu: 20m
+    ```
+    
+    This defines a simple UDP game server that:
+    - Uses dynamic port allocation
+    - Listens on container port 7654
+    - Includes basic resource requests and limits
+  </Step>
+
+  <Step title="Apply the GameServer manifest">
+    Deploy the game server to your cluster:
+    
+    ```bash
+    kubectl create -f gameserver.yaml
+    ```
+    
+    Agones will automatically:
+    - Create a Pod for your game server
+    - Inject the Agones SDK sidecar container
+    - Allocate a host port and expose it
+    - Monitor the game server's health
+  </Step>
+
+  <Step title="Check the GameServer status">
+    Watch the GameServer transition through states:
+    
+    ```bash
+    kubectl get gameservers
+    ```
+    
+    Output:
+    ```
+    NAME                       STATE   ADDRESS         PORT   NODE     AGE
+    simple-game-server-xxxxx   Ready   203.0.113.42    7234   node-1   30s
+    ```
+    
+    The GameServer will progress through these states:
+    - `Creating` → `Starting` → `Scheduled` → `RequestReady` → `Ready`
+    
+    <Note>
+      The `Ready` state means the game server is healthy and available for allocation.
+    </Note>
+  </Step>
+
+  <Step title="Get detailed GameServer information">
+    View complete details about your game server:
+    
+    ```bash
+    kubectl describe gameserver simple-game-server-xxxxx
+    ```
+    
+    This shows:
+    - Assigned IP address and port
+    - Current state and state history
+    - Pod details and events
+    - Health check status
+  </Step>
+</Steps>
+
+## Connect to Your GameServer
+
+Let's test connectivity to the game server using netcat.
+
+<Steps>
+  <Step title="Retrieve connection details">
+    Get the external IP and port:
+    
+    ```bash
+    kubectl get gameserver simple-game-server-xxxxx -o jsonpath='{.status.address}:{.status.ports[0].port}'
+    ```
+  </Step>
+
+  <Step title="Send a test message">
+    Use netcat (or your preferred UDP client) to send a message:
+    
+    ```bash
+    echo "Hello Agones!" | nc -u <IP-ADDRESS> <PORT>
+    ```
+    
+    The game server will respond with:
+    ```
+    ACK: Hello Agones!
+    ```
+  </Step>
+
+  <Step title="Try server commands">
+    The simple game server supports several commands:
+    
+    ```bash
+    # Get the server name
+    echo "GAMESERVER" | nc -u <IP-ADDRESS> <PORT>
+    
+    # Allocate the server
+    echo "ALLOCATE" | nc -u <IP-ADDRESS> <PORT>
+    
+    # Check allocated status
+    kubectl get gameserver simple-game-server-xxxxx -o jsonpath='{.status.state}'
+    ```
+  </Step>
+</Steps>
+
+## Deploy a Fleet
+
+For production workloads, you'll want to manage multiple game servers as a Fleet.
+
+<Steps>
+  <Step title="Create a Fleet manifest">
+    Create `fleet.yaml`:
+    
+    ```yaml fleet.yaml
+    apiVersion: agones.dev/v1
+    kind: Fleet
+    metadata:
+      name: simple-game-server
+    spec:
+      replicas: 2
+      template:
+        spec:
+          ports:
+            - name: default
+              containerPort: 7654
+          template:
+            spec:
+              containers:
+                - name: simple-game-server
+                  image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+                  resources:
+                    requests:
+                      memory: 64Mi
+                      cpu: 20m
+                    limits:
+                      memory: 64Mi
+                      cpu: 20m
+    ```
+  </Step>
+
+  <Step title="Deploy the Fleet">
+    ```bash
+    kubectl apply -f fleet.yaml
+    ```
+    
+    This creates 2 ready game servers that can be allocated on demand.
+  </Step>
+
+  <Step title="Monitor the Fleet">
+    Check Fleet status:
+    
+    ```bash
+    kubectl get fleet
+    ```
+    
+    Output:
+    ```
+    NAME                 SCHEDULING   DESIRED   CURRENT   ALLOCATED   READY   AGE
+    simple-game-server   Packed       2         2         0           2       1m
+    ```
+    
+    View the individual GameServers:
+    ```bash
+    kubectl get gameservers
+    ```
+  </Step>
+</Steps>
+
+## Allocate a GameServer
+
+Allocate a GameServer from your Fleet for a game session.
+
+<Steps>
+  <Step title="Create an allocation request">
+    Create `gameserverallocation.yaml`:
+    
+    ```yaml gameserverallocation.yaml
+    apiVersion: allocation.agones.dev/v1
+    kind: GameServerAllocation
+    metadata:
+      name: simple-allocation
+    spec:
+      selectors:
+        - matchLabels:
+            agones.dev/fleet: simple-game-server
+    ```
+  </Step>
+
+  <Step title="Request an allocation">
+    ```bash
+    kubectl create -f gameserverallocation.yaml -o yaml
+    ```
+    
+    This will return the allocated GameServer details including its IP and port.
+  </Step>
+
+  <Step title="Verify allocation">
+    Check that one server is now allocated:
+    
+    ```bash
+    kubectl get fleet simple-game-server
+    ```
+    
+    The `ALLOCATED` column should show `1`:
+    ```
+    NAME                 SCHEDULING   DESIRED   CURRENT   ALLOCATED   READY   AGE
+    simple-game-server   Packed       2         2         1           1       5m
+    ```
+  </Step>
+</Steps>
+
+## Clean Up
+
+When you're done testing:
+
+<CodeGroup>
+```bash Delete single GameServer
+kubectl delete gameserver simple-game-server-xxxxx
+```
+
+```bash Delete Fleet
+kubectl delete fleet simple-game-server
+```
+
+```bash Uninstall Agones
+helm uninstall agones --namespace agones-system
+kubectl delete namespace agones-system
+```
+</CodeGroup>
+
+## What's Next?
+
+<CardGroup cols={2}>
+  <Card title="Installation Guide" icon="download" href="/installation">
+    Learn about advanced installation options and configuration
+  </Card>
+  
+  <Card title="GameServer Reference" icon="book" href="/reference/gameserver">
+    Explore all GameServer configuration options
+  </Card>
+  
+  <Card title="Fleet Management" icon="layer-group" href="/guides/fleets">
+    Deep dive into Fleet management and scaling
+  </Card>
+  
+  <Card title="SDK Integration" icon="code" href="/guides/sdk">
+    Integrate your game server with the Agones SDK
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="GameServer stuck in Creating state">
+    Check pod events:
+    ```bash
+    kubectl get pods -l agones.dev/role=gameserver
+    kubectl describe pod <pod-name>
+    ```
+    Common causes:
+    - Image pull errors
+    - Insufficient cluster resources
+    - Node scheduling issues
+  </Accordion>
+
+  <Accordion title="Cannot connect to GameServer">
+    Verify:
+    - Firewall rules allow traffic on the allocated port range (default 7000-8000)
+    - Load balancer configuration is correct
+    - Network policies don't block traffic
+    
+    Check port allocation:
+    ```bash
+    kubectl get gameserver <name> -o jsonpath='{.status.ports}'
+    ```
+  </Accordion>
+
+  <Accordion title="Agones pods not starting">
+    Check Agones system logs:
+    ```bash
+    kubectl logs -n agones-system -l app=agones
+    ```
+    
+    Verify RBAC permissions:
+    ```bash
+    kubectl get clusterrole agones-controller
+    kubectl get clusterrolebinding agones-controller
+    ```
+  </Accordion>
+</AccordionGroup>

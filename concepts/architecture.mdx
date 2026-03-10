@@ -1,0 +1,291 @@
+---
+title: 'Architecture'
+description: 'Learn how Agones extends Kubernetes with custom controllers and CRDs for game server hosting'
+---
+
+Agones is built as a platform extension for Kubernetes, leveraging the Kubernetes control plane to orchestrate game server workloads. This architecture enables Agones to provide robust, scalable game server hosting while integrating seamlessly with Kubernetes tooling and workflows.
+
+## Kubernetes Extension Pattern
+
+Agones extends Kubernetes through two primary mechanisms:
+
+<CardGroup cols={2}>
+  <Card title="Custom Resource Definitions (CRDs)" icon="database">
+    Define game server resources like GameServer, Fleet, and GameServerAllocation as first-class Kubernetes objects
+  </Card>
+  <Card title="Custom Controllers" icon="gears">
+    Implement reconciliation loops that manage the lifecycle of game server resources
+  </Card>
+</CardGroup>
+
+## Core Components
+
+Agones consists of several key components that work together to manage game servers:
+
+### Control Plane Components
+
+<AccordionGroup>
+  <Accordion title="GameServer Controller" icon="server">
+    The GameServer controller manages individual game server instances. It:
+    
+    - Creates and manages Pods for each GameServer
+    - Monitors game server health using SDK callbacks
+    - Manages port allocation (Dynamic, Static, Passthrough, or None)
+    - Handles state transitions through the GameServer lifecycle
+    - Injects the Agones SDK sidecar container
+    
+    **Source Location**: `pkg/gameservers/controller.go`
+  </Accordion>
+
+  <Accordion title="Fleet Controller" icon="layer-group">
+    The Fleet controller manages groups of GameServers using a two-level hierarchy:
+    
+    - Creates and manages GameServerSets (similar to ReplicaSets)
+    - Implements deployment strategies (RollingUpdate, Recreate)
+    - Handles scaling operations
+    - Aggregates status from underlying GameServerSets
+    
+    **Source Location**: `pkg/fleets/controller.go`
+  </Accordion>
+
+  <Accordion title="Allocation Controller" icon="hand-pointer">
+    The Allocation controller handles game server assignment:
+    
+    - Processes GameServerAllocation requests
+    - Implements allocation strategies (Packed, Distributed)
+    - Supports multi-cluster allocation
+    - Applies label and annotation patches
+    - Manages counter and list operations (Beta)
+    
+    **Source Location**: `pkg/gameserverallocations/controller.go`
+  </Accordion>
+
+  <Accordion title="FleetAutoscaler Controller" icon="chart-line">
+    The FleetAutoscaler controller automatically scales Fleets based on policies:
+    
+    - Buffer-based scaling (maintain a ready game server buffer)
+    - Webhook-based scaling (custom external logic)
+    - Counter-based scaling (track custom metrics)
+    - List-based scaling (track capacity metrics)
+    - Schedule-based scaling (time-based policies)
+    
+    **Source Location**: `pkg/fleetautoscalers/controller.go`
+  </Accordion>
+
+  <Accordion title="Port Allocator" icon="network-wired">
+    The Port Allocator manages host port assignment:
+    
+    - Maintains a pool of available ports per node
+    - Allocates ports for Dynamic and Passthrough policies
+    - Supports multiple port ranges (Alpha)
+    - Prevents port conflicts
+    
+    **Source Location**: `pkg/portallocator/portallocator.go`
+  </Accordion>
+</AccordionGroup>
+
+### SDK Server (Sidecar)
+
+The Agones SDK Server runs as a sidecar container alongside each game server container:
+
+<Steps>
+  <Step title="Initialization">
+    The SDK Server is automatically injected into the GameServer Pod and starts before the game server container.
+  </Step>
+  
+  <Step title="Health Monitoring">
+    Receives periodic health pings from the game server via SDK calls and reports to the controller.
+  </Step>
+  
+  <Step title="State Management">
+    Handles state transitions initiated by the game server (Ready, Allocated, Shutdown).
+  </Step>
+  
+  <Step title="Metadata Updates">
+    Allows game servers to update labels, annotations, counters, and lists at runtime.
+  </Step>
+</Steps>
+
+**Exposed Ports**:
+- gRPC: `9357` (default)
+- HTTP: `9358` (default)
+
+**Source Location**: `pkg/sdkserver/sdkserver.go`
+
+## Custom Resource Definitions
+
+Agones defines several CRDs in the `agones.dev` API group:
+
+| Resource | API Version | Purpose |
+|----------|-------------|--------|
+| **GameServer** | `agones.dev/v1` | Represents a single game server instance |
+| **GameServerSet** | `agones.dev/v1` | Manages a set of identical GameServers |
+| **Fleet** | `agones.dev/v1` | High-level management of GameServerSets |
+| **GameServerAllocation** | `allocation.agones.dev/v1` | Allocates a GameServer from available pool |
+| **FleetAutoscaler** | `autoscaling.agones.dev/v1` | Automatically scales Fleets |
+
+## Control Flow
+
+### GameServer Creation Flow
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant API as K8s API
+    participant GS as GameServer Controller
+    participant Pod as Kubernetes Pod
+    
+    User->>API: Create GameServer
+    API->>GS: Watch notification
+    GS->>GS: Apply defaults
+    GS->>GS: Allocate ports (if Dynamic)
+    GS->>API: Create Pod with SDK sidecar
+    API->>Pod: Schedule and start
+    Pod->>GS: SDK reports Ready
+    GS->>API: Update GameServer status
+```
+
+### Allocation Flow
+
+```mermaid
+sequenceDiagram
+    participant Client
+    participant Alloc as Allocation Controller
+    participant GS as GameServer Controller
+    participant API as K8s API
+    
+    Client->>API: Create GameServerAllocation
+    API->>Alloc: Process request
+    Alloc->>Alloc: Find matching GameServer
+    Alloc->>API: Patch GameServer to Allocated
+    API->>GS: Watch notification
+    GS->>GS: Apply allocation metadata
+    Alloc->>Client: Return allocated GameServer details
+```
+
+## High Availability
+
+Agones controllers are designed for high availability:
+
+<Note>
+  Agones controllers use Kubernetes leader election to ensure only one active controller manages each resource type. This prevents conflicting updates while allowing multiple controller replicas for redundancy.
+</Note>
+
+**Key HA Features**:
+- Leader election for all controllers
+- Work queue-based processing with retries
+- Idempotent reconciliation logic
+- Graceful handling of controller restarts
+
+## Security Model
+
+### RBAC and Service Accounts
+
+Agones uses Kubernetes RBAC to control access:
+
+<CodeGroup>
+```yaml Controller Permissions
+# Agones controllers require permissions to:
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: agones-controller
+rules:
+  - apiGroups: ["agones.dev"]
+    resources: ["gameservers", "fleets", "gameserversets"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete", "get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+```
+
+```yaml SDK Server Permissions
+# SDK Server runs with minimal permissions
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agones-sdk
+  namespace: default
+automountServiceAccountToken: false  # Disabled by default
+```
+</CodeGroup>
+
+### Game Server Isolation
+
+By default, game server containers have their service account tokens disabled to prevent access to the Kubernetes API:
+
+**Source**: `gameserver.go:914-926`
+
+```go
+// DisableServiceAccount disables the service account for the gameserver container
+func (gs *GameServer) DisableServiceAccount(pod *corev1.Pod) error {
+    // gameservers don't get access to the k8s api.
+    emptyVol := corev1.Volume{Name: "empty", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+    pod.Spec.Volumes = append(pod.Spec.Volumes, emptyVol)
+    mount := corev1.VolumeMount{MountPath: "/var/run/secrets/kubernetes.io/serviceaccount", Name: emptyVol.Name, ReadOnly: true}
+    // ...
+}
+```
+
+## Scheduling Strategies
+
+Agones supports two scheduling strategies for placing GameServers across nodes:
+
+<Tabs>
+  <Tab title="Packed">
+    **Best for**: Cloud environments with autoscaling nodes
+    
+    **Behavior**: Concentrates GameServers on fewer nodes to maximize resource utilization and minimize infrastructure costs.
+    
+    **Implementation**: Uses pod affinity to prefer nodes already running GameServers.
+  </Tab>
+  
+  <Tab title="Distributed">
+    **Best for**: Static on-premises clusters
+    
+    **Behavior**: Spreads GameServers evenly across all available nodes for better fault tolerance.
+    
+    **Implementation**: No special affinity rules; relies on default Kubernetes scheduling.
+  </Tab>
+</Tabs>
+
+## Observability
+
+### Metrics
+
+Agones exports Prometheus metrics for monitoring:
+
+- **GameServer metrics**: State distribution, creation/deletion rates
+- **Fleet metrics**: Replica counts (ready, allocated, reserved)
+- **Allocation metrics**: Request rates, latencies, success/failure counts
+- **Autoscaler metrics**: Scaling decisions, buffer states
+
+**Metrics Port**: `8080` (default)
+
+### Events
+
+Agones generates Kubernetes Events for important state changes:
+
+```bash
+kubectl get events --field-selector involvedObject.kind=GameServer
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="GameServer Lifecycle" href="/concepts/gameservers" icon="circle-play">
+    Understand GameServer states and lifecycle management
+  </Card>
+  <Card title="Fleet Management" href="/concepts/fleets" icon="layer-group">
+    Learn about managing groups of GameServers
+  </Card>
+  <Card title="Allocation System" href="/concepts/allocation" icon="hand-pointer">
+    Explore how to allocate GameServers to players
+  </Card>
+  <Card title="Autoscaling" href="/concepts/autoscaling" icon="chart-line">
+    Set up automatic scaling for your Fleets
+  </Card>
+</CardGroup>

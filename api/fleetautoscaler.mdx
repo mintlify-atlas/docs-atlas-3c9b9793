@@ -1,0 +1,486 @@
+---
+title: FleetAutoscaler
+description: Complete API reference for the FleetAutoscaler custom resource
+---
+
+A `FleetAutoscaler` automatically scales a Fleet up or down based on various policies including buffer capacity, webhooks, counters, lists, schedules, and WebAssembly modules. It continuously monitors the Fleet and adjusts replica counts to maintain desired capacity.
+
+## API Version
+
+`autoscaling.agones.dev/v1`
+
+## Kind
+
+`FleetAutoscaler`
+
+## Resource Structure
+
+<CodeGroup>
+```yaml Buffer Policy
+apiVersion: autoscaling.agones.dev/v1
+kind: FleetAutoscaler
+metadata:
+  name: fleet-autoscaler-example
+spec:
+  fleetName: fleet-example
+  policy:
+    type: Buffer
+    buffer:
+      bufferSize: 5
+      minReplicas: 10
+      maxReplicas: 20
+  sync:
+    type: FixedInterval
+    fixedInterval:
+      seconds: 30
+```
+
+```yaml Counter Policy
+apiVersion: autoscaling.agones.dev/v1
+kind: FleetAutoscaler
+metadata:
+  name: counter-autoscaler
+spec:
+  fleetName: fleet-example
+  policy:
+    type: Counter
+    counter:
+      key: rooms
+      bufferSize: 10
+      minCapacity: 50
+      maxCapacity: 500
+```
+
+```yaml Webhook Policy
+apiVersion: autoscaling.agones.dev/v1
+kind: FleetAutoscaler
+metadata:
+  name: webhook-autoscaler
+spec:
+  fleetName: fleet-example
+  policy:
+    type: Webhook
+    webhook:
+      url: "https://autoscaler.example.com/scale"
+      service:
+        name: autoscaler-service
+        namespace: default
+        path: /scale
+```
+</CodeGroup>
+
+## Spec Fields
+
+The `spec` field defines the autoscaling configuration.
+
+### fleetName
+
+<ParamField path="spec.fleetName" type="string" required>
+  Name of the Fleet to attach to and control. Must be an existing Fleet in the same namespace as this FleetAutoscaler.
+</ParamField>
+
+### policy
+
+<ParamField path="spec.policy" type="object" required>
+  Autoscaling policy that determines how the Fleet should be scaled. Different policy types provide different scaling algorithms.
+</ParamField>
+
+<Expandable title="Policy Configuration">
+  <ParamField path="spec.policy.type" type="string" required>
+    Type of autoscaling policy. Options:
+    
+    - `Buffer` - Maintain a buffer of ready GameServers
+    - `Webhook` - Use external webhook for scaling decisions
+    - `Counter` - **Beta** (CountsAndLists flag) Scale based on counter capacity
+    - `List` - **Beta** (CountsAndLists flag) Scale based on list capacity
+    - `Schedule` - **Beta** (ScheduledAutoscaler flag) Apply policies on schedule
+    - `Chain` - **Beta** (ScheduledAutoscaler flag) Chain multiple policies
+    - `Wasm` - **Alpha** (WasmAutoscaler flag) Use WebAssembly module
+  </ParamField>
+</Expandable>
+
+### Buffer Policy
+
+<ParamField path="spec.policy.buffer" type="object">
+  Buffer policy configuration. Maintains a buffer of ready and reserved GameServers.
+</ParamField>
+
+<Expandable title="Buffer Policy Fields">
+  <ParamField path="spec.policy.buffer.bufferSize" type="int or string" required>
+    Size of the buffer of ready and reserved GameServers. Can be an absolute number (e.g., `5`) or a percentage (e.g., `20%`). 
+    
+    - Absolute: Must be at least 1, and `maxReplicas` must be ≥ `bufferSize`
+    - Percentage: Must be between 1% and 99%, and `minReplicas` must be at least 1
+  </ParamField>
+
+  <ParamField path="spec.policy.buffer.minReplicas" type="int32" required>
+    Minimum fleet size. Must be smaller than `maxReplicas`. When `bufferSize` is absolute, `minReplicas` can be 0. When `bufferSize` is percentage, must be at least 1 to prevent scaling to zero.
+  </ParamField>
+
+  <ParamField path="spec.policy.buffer.maxReplicas" type="int32" required>
+    Maximum fleet size. Must be bigger than both `minReplicas` and `bufferSize` (when absolute).
+  </ParamField>
+</Expandable>
+
+### Webhook Policy
+
+<ParamField path="spec.policy.webhook" type="object">
+  Webhook policy configuration. Delegates scaling decisions to an external HTTP endpoint.
+</ParamField>
+
+<Expandable title="Webhook Policy Fields">
+  <ParamField path="spec.policy.webhook.url" type="string">
+    URL of the webhook endpoint. Either `url` or `service` must be specified, but not both.
+  </ParamField>
+
+  <ParamField path="spec.policy.webhook.service" type="object">
+    Kubernetes service reference for the webhook. Either `url` or `service` must be specified, but not both.
+  </ParamField>
+
+  <ParamField path="spec.policy.webhook.service.name" type="string" required>
+    Name of the service.
+  </ParamField>
+
+  <ParamField path="spec.policy.webhook.service.namespace" type="string" required>
+    Namespace of the service.
+  </ParamField>
+
+  <ParamField path="spec.policy.webhook.service.path" type="string">
+    Path to append to the service URL.
+  </ParamField>
+
+  <ParamField path="spec.policy.webhook.caBundle" type="byte array">
+    PEM-encoded CA bundle for validating the webhook's certificate when using HTTPS.
+  </ParamField>
+</Expandable>
+
+### Counter Policy
+
+<ParamField path="spec.policy.counter" type="object">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Counter policy configuration. Scales based on aggregate counter capacity across the Fleet.
+</ParamField>
+
+<Expandable title="Counter Policy Fields">
+  <ParamField path="spec.policy.counter.key" type="string" required>
+    Name of the Counter to track.
+  </ParamField>
+
+  <ParamField path="spec.policy.counter.bufferSize" type="int or string" required>
+    Size of the buffer of available counter capacity. Can be absolute (e.g., `100`) or percentage (e.g., `20%`). Must be greater than 0.
+    
+    - Absolute: `maxCapacity` must be ≥ `bufferSize`
+    - Percentage: Must be 1-99%, and `minCapacity` must be at least 1
+  </ParamField>
+
+  <ParamField path="spec.policy.counter.minCapacity" type="int64" required>
+    Minimum aggregate counter capacity. Must be smaller than `maxCapacity` and bigger than `bufferSize` (when absolute). Can be 0 when `bufferSize` is absolute.
+  </ParamField>
+
+  <ParamField path="spec.policy.counter.maxCapacity" type="int64" required>
+    Maximum aggregate counter capacity. Must be bigger than both `minCapacity` and `bufferSize` (when absolute).
+  </ParamField>
+</Expandable>
+
+### List Policy
+
+<ParamField path="spec.policy.list" type="object">
+  **Beta Feature** (CountsAndLists flag)
+  
+  List policy configuration. Scales based on aggregate list capacity across the Fleet.
+</ParamField>
+
+<Expandable title="List Policy Fields">
+  <ParamField path="spec.policy.list.key" type="string" required>
+    Name of the List to track.
+  </ParamField>
+
+  <ParamField path="spec.policy.list.bufferSize" type="int or string" required>
+    Size of the buffer based on available list capacity. Can be absolute (e.g., `100`) or percentage (e.g., `20%`). Must be greater than 0.
+    
+    - Absolute: `maxCapacity` must be ≥ `bufferSize`
+    - Percentage: Must be 1-99%, and `minCapacity` must be at least 1
+  </ParamField>
+
+  <ParamField path="spec.policy.list.minCapacity" type="int64" required>
+    Minimum aggregate list capacity. Must be smaller than `maxCapacity` and bigger than `bufferSize` (when absolute). Can be 0 when `bufferSize` is absolute.
+  </ParamField>
+
+  <ParamField path="spec.policy.list.maxCapacity" type="int64" required>
+    Maximum aggregate list capacity. Must be bigger than both `minCapacity` and `bufferSize` (when absolute).
+  </ParamField>
+</Expandable>
+
+### Schedule Policy
+
+<ParamField path="spec.policy.schedule" type="object">
+  **Beta Feature** (ScheduledAutoscaler flag)
+  
+  Schedule policy configuration. Applies a policy during specific time periods.
+</ParamField>
+
+<Expandable title="Schedule Policy Fields">
+  <ParamField path="spec.policy.schedule.between" type="object" required>
+    Time period during which the policy is eligible to be applied.
+  </ParamField>
+
+  <ParamField path="spec.policy.schedule.between.start" type="timestamp">
+    Start datetime (RFC3339 format). Policy is eligible once this time is reached. If not set or in the past, policy is eligible immediately.
+  </ParamField>
+
+  <ParamField path="spec.policy.schedule.between.end" type="timestamp">
+    End datetime (RFC3339 format). Policy is no longer eligible after this time. If not set, policy remains eligible indefinitely after start.
+  </ParamField>
+
+  <ParamField path="spec.policy.schedule.activePeriod" type="object" required>
+    Defines when within the eligible period the policy is actually applied.
+  </ParamField>
+
+  <ParamField path="spec.policy.schedule.activePeriod.timezone" type="string">
+    Timezone for `startCron` (e.g., `America/New_York`). Defaults to UTC. Do not use CRON_TZ or TZ in the cron expression.
+  </ParamField>
+
+  <ParamField path="spec.policy.schedule.activePeriod.startCron" type="string">
+    UNIX cron expression defining when policy should be applied. If not set, policy is always applied within start/end period. Must use standard UNIX cron syntax.
+  </ParamField>
+
+  <ParamField path="spec.policy.schedule.activePeriod.duration" type="string">
+    How long the policy remains active after being applied. Uses Go duration syntax (e.g., `2h30m`, `300s`). If not set, duration is indefinite.
+  </ParamField>
+
+  <ParamField path="spec.policy.schedule.policy" type="object" required>
+    The FleetAutoscalerPolicy to apply during active periods. Can be any policy type (Buffer, Webhook, Counter, List, etc.).
+  </ParamField>
+</Expandable>
+
+### Chain Policy
+
+<ParamField path="spec.policy.chain" type="array">
+  **Beta Feature** (ScheduledAutoscaler flag)
+  
+  Chain policy configuration. Allows chaining multiple policies with evaluation order.
+</ParamField>
+
+<Expandable title="Chain Policy Fields">
+  Each chain entry contains:
+  
+  <ParamField path="spec.policy.chain[].id" type="string">
+    Unique identifier for this chain entry. If not set, defaults to the array index. All IDs must be unique within the chain.
+  </ParamField>
+
+  <ParamField path="spec.policy.chain[].type" type="string" required>
+    Policy type for this chain entry (Buffer, Webhook, Counter, List, Schedule, etc.).
+  </ParamField>
+
+  <ParamField path="spec.policy.chain[].[policy-fields]" type="object" required>
+    The policy configuration fields appropriate to the specified type. Each chain entry must have exactly one policy type configured.
+  </ParamField>
+</Expandable>
+
+### Wasm Policy
+
+<ParamField path="spec.policy.wasm" type="object">
+  **Alpha Feature** (WasmAutoscaler flag)
+  
+  WebAssembly policy configuration. Uses a Wasm module for custom scaling logic.
+</ParamField>
+
+<Expandable title="Wasm Policy Fields">
+  <ParamField path="spec.policy.wasm.function" type="string" default="scale">
+    Name of the exported function to call in the Wasm module.
+  </ParamField>
+
+  <ParamField path="spec.policy.wasm.config" type="map[string]string">
+    Configuration values passed to the Wasm module on startup.
+  </ParamField>
+
+  <ParamField path="spec.policy.wasm.from" type="object" required>
+    Source of the Wasm module.
+  </ParamField>
+
+  <ParamField path="spec.policy.wasm.from.url" type="object" required>
+    URL configuration for fetching the Wasm module. Uses same structure as webhook URL configuration.
+  </ParamField>
+
+  <ParamField path="spec.policy.wasm.hash" type="string">
+    Hash of the Wasm module for integrity verification.
+  </ParamField>
+</Expandable>
+
+### sync
+
+<ParamField path="spec.sync" type="object">
+  Configuration for when the autoscaler runs. Controls the frequency of autoscaling checks.
+</ParamField>
+
+<Expandable title="Sync Configuration">
+  <ParamField path="spec.sync.type" type="string" default="FixedInterval">
+    Type of sync strategy. Currently only `FixedInterval` is supported.
+  </ParamField>
+
+  <ParamField path="spec.sync.fixedInterval" type="object">
+    Fixed interval sync configuration.
+  </ParamField>
+
+  <ParamField path="spec.sync.fixedInterval.seconds" type="int32" default="30">
+    Time in seconds between each autoscaling evaluation. Must be greater than 0.
+  </ParamField>
+</Expandable>
+
+## Status Fields
+
+The `status` field reflects the current state of the FleetAutoscaler.
+
+### currentReplicas
+
+<ResponseField name="status.currentReplicas" type="int32">
+  Current number of GameServer replicas in the Fleet, as last observed by the autoscaler.
+</ResponseField>
+
+### desiredReplicas
+
+<ResponseField name="status.desiredReplicas" type="int32">
+  Desired number of GameServer replicas for the Fleet, as last calculated by the autoscaler.
+</ResponseField>
+
+### lastScaleTime
+
+<ResponseField name="status.lastScaleTime" type="timestamp">
+  Last time the FleetAutoscaler scaled the attached Fleet.
+</ResponseField>
+
+### ableToScale
+
+<ResponseField name="status.ableToScale" type="boolean">
+  Indicates whether the autoscaler can access and scale the target Fleet. False if the Fleet doesn't exist or is inaccessible.
+</ResponseField>
+
+### scalingLimited
+
+<ResponseField name="status.scalingLimited" type="boolean">
+  Indicates whether the calculated scale was capped by `minReplicas` or `maxReplicas` constraints. True when the desired scale exceeds the configured limits.
+</ResponseField>
+
+### lastAppliedPolicy
+
+<ResponseField name="status.lastAppliedPolicy" type="string">
+  ID of the last applied policy in a Chain policy. Used for tracking policy transitions. Only populated when using Chain policy type.
+</ResponseField>
+
+## Webhook Request/Response Format
+
+When using webhook policy, the FleetAutoscaler sends HTTP POST requests to the configured endpoint.
+
+### Request Format
+
+<CodeGroup>
+```json Request Body
+{
+  "uid": "unique-request-id",
+  "name": "fleet-example",
+  "namespace": "default",
+  "status": {
+    "replicas": 10,
+    "readyReplicas": 8,
+    "reservedReplicas": 1,
+    "allocatedReplicas": 5,
+    "counters": {},
+    "lists": {}
+  },
+  "labels": {
+    "agones.dev/fleet": "fleet-example"
+  },
+  "annotations": {}
+}
+```
+</CodeGroup>
+
+### Response Format
+
+<CodeGroup>
+```json Response Body
+{
+  "uid": "unique-request-id",
+  "scale": true,
+  "replicas": 15
+}
+```
+</CodeGroup>
+
+<ParamField path="uid" type="string" required>
+  Must match the UID from the request for correlation.
+</ParamField>
+
+<ParamField path="scale" type="boolean" required>
+  Whether to scale the Fleet. Set to `false` to prevent scaling.
+</ParamField>
+
+<ParamField path="replicas" type="int32" required>
+  Target replica count for the Fleet. Ignored if `scale` is false.
+</ParamField>
+
+## Scaling Behavior
+
+### Buffer Policy
+
+The buffer policy maintains a buffer of non-allocated GameServers:
+
+1. Calculates available capacity: `readyReplicas + reservedReplicas`
+2. Compares against buffer size requirement
+3. Scales up if buffer is too small
+4. Scales down if buffer is too large
+5. Never scales below `minReplicas` or above `maxReplicas`
+6. Reserved GameServers don't trigger scale up but prevent scale down
+
+### Counter/List Policy
+
+Counter and List policies work similarly:
+
+1. Aggregates counter/list capacity and count across Fleet
+2. Calculates available capacity: `total capacity - total count`
+3. Compares against buffer size
+4. Adjusts Fleet replicas to maintain buffer
+5. Respects min/max capacity constraints
+
+### Schedule Policy
+
+Schedule policy evaluates time-based conditions:
+
+1. Checks if current time is within `between.start` and `between.end`
+2. If `startCron` is set, waits for cron trigger
+3. When triggered, applies the configured policy
+4. If `duration` is set, deactivates policy after duration expires
+5. Falls back to no scaling when policy is inactive
+
+### Chain Policy
+
+Chain policy evaluates policies in order:
+
+1. Iterates through chain entries in array order
+2. Evaluates each policy's conditions
+3. Applies first matching policy
+4. Tracks which policy was applied in status
+5. Logs transitions between policies
+
+## Notes
+
+<Note>
+  FleetAutoscalers must be in the same namespace as the Fleet they control.
+</Note>
+
+<Warning>
+  When using percentage-based buffer sizes, ensure `minReplicas` is at least 1 to prevent the Fleet from scaling to zero when there are no allocated GameServers.
+</Warning>
+
+<Info>
+  The autoscaler runs on the interval specified in `sync.fixedInterval.seconds`. More frequent checks consume more resources but provide faster response to load changes.
+</Info>
+
+<Info>
+  Webhook endpoints should respond quickly (within a few seconds) to prevent autoscaling delays. Implement timeouts and retries in your webhook service.
+</Info>
+
+<Warning>
+  Reserved GameServers count toward available capacity in buffer calculations, which prevents unwanted scale-up when reservations are active.
+</Warning>

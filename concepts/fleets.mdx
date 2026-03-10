@@ -1,0 +1,585 @@
+---
+title: 'Fleets'
+description: 'Learn how to manage groups of GameServers with Fleets and scaling strategies'
+---
+
+A `Fleet` is a high-level abstraction for managing a group of identical GameServers. Similar to Kubernetes Deployments, Fleets provide declarative updates, rolling deployments, and automatic scaling capabilities for game server workloads.
+
+## Fleet Resource
+
+Fleets use a two-level hierarchy to manage GameServers:
+
+```mermaid
+graph TD
+    Fleet[Fleet] --> GSS1[GameServerSet v1]
+    Fleet --> GSS2[GameServerSet v2]
+    GSS1 --> GS1[GameServer]
+    GSS1 --> GS2[GameServer]
+    GSS2 --> GS3[GameServer]
+    GSS2 --> GS4[GameServer]
+    
+    style Fleet fill:#4A90E2
+    style GSS1 fill:#7ED321
+    style GSS2 fill:#7ED321
+    style GS1 fill:#F5A623
+    style GS2 fill:#F5A623
+    style GS3 fill:#F5A623
+    style GS4 fill:#F5A623
+```
+
+**Source**: `pkg/apis/agones/v1/fleet.go:114-152`
+
+<CodeGroup>
+```yaml Basic Fleet
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  name: simple-fleet
+spec:
+  replicas: 5
+  template:
+    spec:
+      ports:
+        - name: default
+          containerPort: 7654
+          portPolicy: Dynamic
+      template:
+        spec:
+          containers:
+            - name: simple-game-server
+              image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+```
+
+```yaml Complete Fleet
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  name: fleet-example
+spec:
+  replicas: 10
+  scheduling: Packed
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
+  allocationOverflow:
+    labels:
+      overflow: "true"
+    annotations:
+      reason: "excess-allocation"
+  priorities:
+    - type: Counter
+      key: rooms
+      order: Ascending
+    - type: List
+      key: players
+      order: Descending
+  template:
+    metadata:
+      labels:
+        version: "1.0"
+    spec:
+      ports:
+        - name: default
+          containerPort: 7654
+          portPolicy: Dynamic
+      health:
+        initialDelaySeconds: 30
+        periodSeconds: 60
+      counters:
+        rooms:
+          count: 0
+          capacity: 10
+      lists:
+        players:
+          capacity: 100
+      template:
+        spec:
+          containers:
+            - name: simple-game-server
+              image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+```
+</CodeGroup>
+
+## Scaling Operations
+
+### Manual Scaling
+
+Scale a Fleet by updating the `replicas` field:
+
+```bash
+# Via kubectl
+kubectl scale fleet simple-fleet --replicas=10
+
+# Via patch
+kubectl patch fleet simple-fleet --type=merge -p '{"spec":{"replicas":10}}'
+
+# Via edit
+kubectl edit fleet simple-fleet
+```
+
+### Fleet Status
+
+Fleet status aggregates information from underlying GameServers:
+
+**Source**: `pkg/apis/agones/v1/fleet.go:88-112`
+
+```yaml
+status:
+  replicas: 10              # Total GameServers
+  readyReplicas: 7          # Ready state
+  reservedReplicas: 1       # Reserved state  
+  allocatedReplicas: 2      # Allocated state
+  players:                  # Aggregated player tracking (Alpha)
+    count: 45
+    capacity: 1000
+  counters:                 # Aggregated counters (Beta)
+    rooms:
+      count: 12
+      capacity: 100
+      allocatedCount: 8
+      allocatedCapacity: 80
+  lists:                    # Aggregated lists (Beta)
+    players:
+      count: 45
+      capacity: 1000
+      allocatedCount: 30
+      allocatedCapacity: 800
+```
+
+Query Fleet status:
+
+```bash
+# Get ready count
+kubectl get fleet simple-fleet -o jsonpath='{.status.readyReplicas}'
+
+# Get all status fields
+kubectl get fleet simple-fleet -o jsonpath='{.status}' | jq
+
+# Watch status changes
+kubectl get fleet simple-fleet -w
+```
+
+## Deployment Strategies
+
+Fleets support two deployment strategies for updating GameServers:
+
+### RollingUpdate (Default)
+
+Gradually replaces old GameServers with new ones:
+
+**Source**: `fleet.go:156-177`
+
+```yaml
+spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%        # Max new GameServers to create
+      maxUnavailable: 25%  # Max old GameServers to terminate
+```
+
+<Steps>
+  <Step title="Calculate bounds">
+    Based on `maxSurge` and `maxUnavailable`, determine how many GameServers to create/delete per iteration.
+  </Step>
+  
+  <Step title="Create new GameServers">
+    Spin up new GameServers with updated configuration (up to `maxSurge`).
+  </Step>
+  
+  <Step title="Wait for Ready">
+    Wait for new GameServers to become Ready before proceeding.
+  </Step>
+  
+  <Step title="Delete old GameServers">
+    Remove old non-allocated GameServers (up to `maxUnavailable`).
+  </Step>
+  
+  <Step title="Repeat">
+    Continue until all GameServers are updated.
+  </Step>
+</Steps>
+
+**Configuration options**:
+
+<Tabs>
+  <Tab title="Percentage">
+    ```yaml
+    rollingUpdate:
+      maxSurge: 25%        # 25% of replicas
+      maxUnavailable: 25%  # Must be 1-99%
+    ```
+    
+    **Validation** (`fleet.go:190-201`):
+    - Must be between 1% and 99%
+    - Calculated by rounding up
+  </Tab>
+  
+  <Tab title="Absolute">
+    ```yaml
+    rollingUpdate:
+      maxSurge: 5          # Exactly 5 GameServers
+      maxUnavailable: 3    # Must be >= 1
+    ```
+    
+    **Validation** (`fleet.go:190-201`):
+    - Must be at least 1
+  </Tab>
+</Tabs>
+
+<Note>
+  Allocated GameServers are never deleted during a rolling update. Only Ready and Reserved GameServers are replaced.
+</Note>
+
+### Recreate
+
+Deletes all non-allocated GameServers before creating new ones:
+
+```yaml
+spec:
+  strategy:
+    type: Recreate
+```
+
+<Warning>
+  Recreate strategy causes temporary unavailability of Ready GameServers. Use only when you need to completely replace the Fleet configuration.
+</Warning>
+
+**Best for**:
+- Major version updates
+- Breaking configuration changes
+- When zero Ready GameServers is acceptable
+
+## Scheduling Strategies
+
+Control how GameServers are distributed across nodes:
+
+**Source**: `fleet.go:154-162`
+
+<Tabs>
+  <Tab title="Packed (Default)">
+    **Goal**: Minimize infrastructure usage
+    
+    ```yaml
+    spec:
+      scheduling: Packed
+    ```
+    
+    **Behavior**:
+    - Concentrates GameServers on fewer nodes
+    - Uses pod affinity to prefer nodes with existing GameServers
+    - Allows cluster autoscaler to scale down unused nodes
+    
+    **Best for**: Cloud environments with node autoscaling
+    
+    **Implementation**: `gameserver.go:889-912`
+  </Tab>
+  
+  <Tab title="Distributed">
+    **Goal**: Even distribution and fault tolerance
+    
+    ```yaml
+    spec:
+      scheduling: Distributed
+    ```
+    
+    **Behavior**:
+    - Spreads GameServers across all available nodes
+    - No special affinity rules
+    - Better resilience to node failures
+    
+    **Best for**: On-premises clusters with static capacity
+  </Tab>
+</Tabs>
+
+## Allocation Overflow
+
+Handle situations where allocated GameServers exceed desired replicas:
+
+**Source**: `common.go:113-176`
+
+```yaml
+spec:
+  replicas: 10
+  allocationOverflow:
+    labels:
+      overflow: "true"
+      tier: "spot-instances"
+    annotations:
+      reason: "excess-allocation"
+      timestamp: "auto"
+```
+
+**Use case**: When you scale down a Fleet from 20 to 10 replicas, but 15 GameServers are Allocated:
+
+1. Fleet maintains all 15 Allocated GameServers
+2. Only creates 10 total GameServers (desired replicas)
+3. 5 "overflow" GameServers get the overflow labels/annotations applied
+4. Overflow GameServers are deleted when they become non-allocated
+
+<Note>
+  AllocationOverflow helps identify GameServers that exist beyond your desired fleet size, useful for cost tracking and monitoring.
+</Note>
+
+## Priorities (Beta)
+
+Define which GameServers are most important to keep during scale-down:
+
+**Source**: `fleet.go:71-83`
+
+```yaml
+spec:
+  priorities:
+    - type: Counter      # Sort by Counter or List
+      key: rooms         # Name of the Counter/List
+      order: Ascending   # Ascending or Descending
+    - type: List
+      key: players
+      order: Descending
+```
+
+**How it works**:
+- Position 0 has highest priority (checked first)
+- Compares available capacity: `Capacity - Count` (Counters) or `Capacity - len(Values)` (Lists)
+- **Ascending**: GameServers with less available capacity are removed first
+- **Descending**: GameServers with more available capacity are removed first
+
+**Impact by scheduling strategy**:
+
+<Tabs>
+  <Tab title="Packed">
+    Priorities are a **tie-breaker within the same node**:
+    
+    1. Choose least utilized node (fewest GameServers)
+    2. Within that node, use priorities to pick GameServer to delete
+  </Tab>
+  
+  <Tab title="Distributed">
+    Priorities determine **entire Fleet sort order**:
+    
+    1. Sort all GameServers by priority list
+    2. Delete from the sorted order
+  </Tab>
+</Tabs>
+
+**Feature Gate**: `CountsAndLists`
+
+## Fleet Updates
+
+### Update GameServer Template
+
+Changing the Fleet template triggers a rollout:
+
+```bash
+# Update image
+kubectl set image fleet/simple-fleet simple-game-server=myimage:v2
+
+# Update environment variable
+kubectl patch fleet simple-fleet --type=json -p='[
+  {"op": "add", "path": "/spec/template/spec/template/spec/containers/0/env/-", 
+   "value": {"name": "VERSION", "value": "v2"}}
+]'
+```
+
+### Rollback
+
+```bash
+# Via kubectl rollout (if using Deployment-like workflow)
+kubectl rollout undo fleet/simple-fleet
+
+# Via direct patch (revert to previous template)
+kubectl patch fleet simple-fleet --type=merge -p "$(cat previous-template.yaml)"
+```
+
+<Warning>
+  GameServerSet resources are not automatically deleted. Old GameServerSets remain with 0 replicas for rollback purposes.
+</Warning>
+
+## Fleet Metrics
+
+Fleets expose metrics for monitoring:
+
+### Prometheus Metrics
+
+```promql
+# Ready replicas
+agones_fleet_replicas_ready{name="simple-fleet", namespace="default"}
+
+# Allocated replicas  
+agones_fleet_replicas_allocated{name="simple-fleet", namespace="default"}
+
+# Total replicas
+agones_fleet_replicas_total{name="simple-fleet", namespace="default"}
+
+# Desired replicas
+agones_fleet_replicas_desired{name="simple-fleet", namespace="default"}
+```
+
+### Querying Status
+
+```bash
+# Get GameServers in Fleet
+kubectl get gs -l agones.dev/fleet=simple-fleet
+
+# Count by state
+kubectl get gs -l agones.dev/fleet=simple-fleet -o json | \
+  jq '.items | group_by(.status.state) | map({state: .[0].status.state, count: length})'
+
+# Get allocation rate
+kubectl get fleet simple-fleet -o json | \
+  jq '.status.allocatedReplicas / .status.replicas'
+```
+
+## Common Patterns
+
+### Blue-Green Deployments
+
+Run two Fleets side-by-side:
+
+```yaml
+# Blue fleet (current version)
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  name: game-blue
+spec:
+  replicas: 10
+  template:
+    metadata:
+      labels:
+        version: blue
+    spec:
+      # ... game server v1 config
+---
+# Green fleet (new version)
+apiVersion: agones.dev/v1
+kind: Fleet  
+metadata:
+  name: game-green
+spec:
+  replicas: 0  # Scale up when ready to switch
+  template:
+    metadata:
+      labels:
+        version: green
+    spec:
+      # ... game server v2 config
+```
+
+Switch traffic:
+
+```bash
+# Start green fleet
+kubectl scale fleet game-green --replicas=10
+
+# Wait for ready
+kubectl wait --for=jsonpath='{.status.readyReplicas}'=10 fleet/game-green
+
+# Update allocations to prefer green
+kubectl patch gameserverallocation ... -p '{"spec":{"selectors":[{"matchLabels":{"version":"green"}}]}}'
+
+# Scale down blue when no allocations remain
+kubectl scale fleet game-blue --replicas=0
+```
+
+### Canary Deployments
+
+Gradually shift traffic to new version:
+
+```yaml
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  name: game-stable
+spec:
+  replicas: 9  # 90% of traffic
+  template:
+    metadata:
+      labels:
+        version: stable
+---
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  name: game-canary
+spec:
+  replicas: 1  # 10% of traffic
+  template:
+    metadata:
+      labels:
+        version: canary
+```
+
+Increase canary percentage:
+
+```bash
+kubectl scale fleet game-canary --replicas=3  # 30%
+kubectl scale fleet game-stable --replicas=7  # 70%
+```
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Set resource limits" icon="gauge-high">
+    Define CPU and memory limits in the GameServer template to ensure predictable scheduling.
+  </Card>
+  
+  <Card title="Use health checks" icon="heart-pulse">
+    Configure appropriate health check settings to detect and replace unhealthy GameServers.
+  </Card>
+  
+  <Card title="Monitor allocation ratio" icon="chart-line">
+    Track `allocatedReplicas / readyReplicas` to right-size your Fleet or configure autoscaling.
+  </Card>
+  
+  <Card title="Use priorities for cost optimization" icon="coins">
+    Configure priorities to preferentially delete less utilized GameServers first.
+  </Card>
+</CardGroup>
+
+## Troubleshooting
+
+### Fleet not scaling
+
+```bash
+# Check Fleet events
+kubectl describe fleet <name>
+
+# Check GameServerSet status
+kubectl get gameserverset -l agones.dev/fleet=<name>
+
+# Check for resource constraints
+kubectl get events --field-selector reason=FailedScheduling
+```
+
+### GameServers not updating
+
+```bash
+# Verify strategy configuration
+kubectl get fleet <name> -o jsonpath='{.spec.strategy}'
+
+# Check if GameServers are allocated (won't be deleted)
+kubectl get gs -l agones.dev/fleet=<name> -o jsonpath='{.items[*].status.state}'
+
+# Force delete old GameServerSet if needed (careful!)
+kubectl delete gameserverset <old-gss-name>
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Allocation" href="/concepts/allocation" icon="hand-pointer">
+    Learn how to allocate GameServers from Fleets
+  </Card>
+  <Card title="Autoscaling" href="/concepts/autoscaling" icon="chart-line">
+    Automatically scale Fleets based on demand
+  </Card>
+  <Card title="Multi-Cluster Fleets" href="/guides/multi-cluster" icon="globe">
+    Distribute Fleets across multiple clusters
+  </Card>
+  <Card title="Fleet Metrics" href="/guides/metrics" icon="chart-bar">
+    Monitor Fleet health and performance
+  </Card>
+</CardGroup>

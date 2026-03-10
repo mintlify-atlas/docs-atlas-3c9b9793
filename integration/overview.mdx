@@ -1,0 +1,331 @@
+---
+title: Game Server Integration Overview
+description: Learn how to integrate your game server with Agones for orchestration on Kubernetes
+---
+
+Agones provides a powerful platform for orchestrating game servers on Kubernetes. To take advantage of Agones' features like autoscaling, health checking, and allocation, your game server needs to integrate with the Agones SDK.
+
+## How Integration Works
+
+When your game server runs on Agones, it runs alongside a **sidecar container** that manages communication with the Agones controller. Your game server code uses the Agones SDK to communicate with this sidecar via gRPC or HTTP.
+
+<Frame>
+  <img src="/images/agones-sidecar-architecture.png" alt="Agones Sidecar Architecture" />
+</Frame>
+
+### The Sidecar Pattern
+
+The sidecar container:
+- Runs in the same pod as your game server
+- Listens on `localhost:9357` by default (configurable via environment variables)
+- Handles all communication with the Agones control plane
+- Manages health checking and lifecycle state transitions
+
+### Connection Setup
+
+The SDK automatically connects to the sidecar using environment variables:
+
+<CodeGroup>
+```bash Environment Variables
+AGONES_SDK_GRPC_HOST=localhost  # Default
+AGONES_SDK_GRPC_PORT=9357       # Default
+```
+</CodeGroup>
+
+You typically don't need to set these values manually unless you're running in a custom configuration.
+
+## Key Integration Concepts
+
+### 1. Lifecycle Management
+
+Your game server must signal when it's ready to accept players and when it's shutting down:
+
+<Steps>
+  <Step title="Initialize SDK">
+    Create an SDK instance and establish connection to the sidecar
+  </Step>
+  <Step title="Call Ready()">
+    Signal that your server has finished initialization and is ready for allocation
+  </Step>
+  <Step title="Handle Game Sessions">
+    Accept player connections and run your game logic
+  </Step>
+  <Step title="Call Shutdown()">
+    Signal when the server is shutting down gracefully
+  </Step>
+</Steps>
+
+### 2. Health Checking
+
+Agones needs to know your server is running correctly:
+
+- Send periodic health pings (typically every 2-5 seconds)
+- If health checks fail, Agones marks the server as `Unhealthy`
+- Health checking can be configured or disabled in your GameServer spec
+
+See [Health Checking](/integration/health-checking) for detailed information.
+
+### 3. State Transitions
+
+A GameServer progresses through several states:
+
+<Card title="GameServer States" icon="arrow-progress">
+  - **Scheduled**: Pod scheduled but not running
+  - **RequestReady**: Pod running, waiting for `Ready()` call
+  - **Ready**: Available for allocation
+  - **Reserved**: Temporarily reserved (not allocatable)
+  - **Allocated**: Assigned to a game session
+  - **Shutdown**: Shutting down gracefully
+  - **Unhealthy**: Failed health checks
+</Card>
+
+Your SDK calls trigger these state transitions. Learn more in [Lifecycle Management](/integration/lifecycle).
+
+### 4. Metadata Management
+
+The SDK allows you to:
+
+- **Set Labels**: Add metadata for filtering and organization
+- **Set Annotations**: Store arbitrary key-value data
+- **Get GameServer**: Retrieve current configuration and status
+- **Watch GameServer**: Receive updates when configuration changes
+
+## Available SDKs
+
+Agones provides official SDKs for multiple languages:
+
+<CardGroup cols={3}>
+  <Card title="Go" icon="golang" href="/integration/sdks#go">
+    Full-featured SDK with excellent performance
+  </Card>
+  <Card title="C#" icon="microsoft" href="/integration/sdks#csharp">
+    Perfect for Unity and .NET game servers
+  </Card>
+  <Card title="Node.js" icon="node-js" href="/integration/sdks#nodejs">
+    Ideal for JavaScript/TypeScript servers
+  </Card>
+  <Card title="Rust" icon="rust" href="/integration/sdks#rust">
+    Type-safe SDK for Rust game servers
+  </Card>
+  <Card title="C++" icon="c" href="/integration/sdks#cpp">
+    Native SDK for C++ game engines
+  </Card>
+  <Card title="Unity" icon="unity" href="/integration/sdks#unity">
+    Specialized SDK for Unity game engines
+  </Card>
+  <Card title="Unreal" icon="unreal-engine" href="/integration/sdks#unreal">
+    Plugin for Unreal Engine integration
+  </Card>
+  <Card title="REST API" icon="code" href="/integration/sdks#rest-api">
+    Language-agnostic HTTP/REST interface
+  </Card>
+</CardGroup>
+
+See [SDK Overview](/integration/sdks) for detailed information about each SDK.
+
+## Integration Patterns
+
+### Simple Integration
+
+The minimal integration requires just a few SDK calls:
+
+<CodeGroup>
+```go Go
+package main
+
+import (
+    "log"
+    "time"
+    sdk "agones.dev/agones/sdks/go"
+)
+
+func main() {
+    // Connect to Agones
+    s, err := sdk.NewSDK()
+    if err != nil {
+        log.Fatalf("Could not connect to SDK: %v", err)
+    }
+
+    // Start health checking
+    go func() {
+        for {
+            err := s.Health()
+            if err != nil {
+                log.Printf("Health ping failed: %v", err)
+            }
+            time.Sleep(2 * time.Second)
+        }
+    }()
+
+    // Mark server as ready
+    err = s.Ready()
+    if err != nil {
+        log.Fatalf("Could not mark server ready: %v", err)
+    }
+
+    // Run your game server...
+    log.Println("Game server running")
+    
+    // When shutting down
+    s.Shutdown()
+}
+```
+
+```javascript Node.js
+const AgonesSDK = require('@google-cloud/agones-sdk');
+
+const connect = async () => {
+    const sdk = new AgonesSDK();
+    
+    // Connect to Agones
+    await sdk.connect();
+    console.log('Connected to Agones');
+    
+    // Start health checking
+    setInterval(() => {
+        sdk.health();
+        console.log('Health ping sent');
+    }, 2000);
+    
+    // Mark server as ready
+    await sdk.ready();
+    console.log('Server marked as ready');
+    
+    // Run your game server...
+    
+    // When shutting down
+    await sdk.shutdown();
+    sdk.close();
+};
+
+connect();
+```
+
+```csharp C#
+using Agones;
+using System;
+using System.Threading.Tasks;
+
+class Program
+{
+    static async Task Main(string[] args)
+    {
+        // Connect to Agones
+        var sdk = new AgonesSDK();
+        
+        // Start health checking
+        var healthTask = Task.Run(async () =>
+        {
+            while (true)
+            {
+                await sdk.HealthAsync();
+                await Task.Delay(2000);
+            }
+        });
+        
+        // Mark server as ready
+        await sdk.ReadyAsync();
+        Console.WriteLine("Server marked as ready");
+        
+        // Run your game server...
+        
+        // When shutting down
+        await sdk.ShutDownAsync();
+        sdk.Dispose();
+    }
+}
+```
+</CodeGroup>
+
+### Advanced Integration
+
+For production deployments, consider:
+
+<AccordionGroup>
+  <Accordion title="Watching GameServer Updates">
+    Monitor configuration changes in real-time:
+    
+    ```go
+    s.WatchGameServer(func(gs *sdk.GameServer) {
+        log.Printf("GameServer updated: %s", gs.Status.State)
+        log.Printf("Allocated: %v", gs.ObjectMeta.Annotations["agones.dev/last-allocated"])
+    })
+    ```
+  </Accordion>
+  
+  <Accordion title="Server Reuse Pattern">
+    Return servers to Ready state after sessions:
+    
+    ```go
+    // After game session ends
+    err := s.Ready()
+    if err != nil {
+        log.Printf("Could not return to ready: %v", err)
+        s.Shutdown()
+    }
+    ```
+  </Accordion>
+  
+  <Accordion title="Reservation System">
+    Reserve servers before allocation:
+    
+    ```go
+    // Reserve for 30 seconds
+    duration := 30 * time.Second
+    err := s.Reserve(duration)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Testing Locally
+
+You can test SDK integration locally without Kubernetes:
+
+<Steps>
+  <Step title="Install SDK Server">
+    ```bash
+    go install agones.dev/agones/cmd/sdk-server@latest
+    ```
+  </Step>
+  
+  <Step title="Run SDK Server">
+    ```bash
+    sdk-server --local
+    ```
+  </Step>
+  
+  <Step title="Run Your Game Server">
+    Your game server will connect to the local SDK server
+  </Step>
+</Steps>
+
+<Note>
+  The local SDK server simulates the sidecar behavior for development and testing.
+</Note>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Choose an SDK" icon="download" href="/integration/sdks">
+    Select the right SDK for your tech stack
+  </Card>
+  <Card title="Lifecycle Management" icon="arrows-rotate" href="/integration/lifecycle">
+    Learn about Ready, Shutdown, and state transitions
+  </Card>
+  <Card title="Health Checking" icon="heart-pulse" href="/integration/health-checking">
+    Configure health monitoring for your servers
+  </Card>
+  <Card title="Advanced Features" icon="wand-magic-sparkles" href="/integration/advanced">
+    Explore player tracking, counters, and lists
+  </Card>
+</CardGroup>
+
+## Common Issues
+
+<Warning>
+  **Connection Failures**: Ensure your GameServer manifest includes the Agones sidecar container. The SDK cannot connect without it.
+</Warning>
+
+<Tip>
+  **Health Check Failures**: If your server initialization takes more than 5 seconds, configure `spec.health.initialDelaySeconds` in your GameServer manifest.
+</Tip>

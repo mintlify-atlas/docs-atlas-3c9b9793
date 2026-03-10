@@ -1,0 +1,396 @@
+---
+title: Install Agones
+description: Overview of Agones installation methods
+---
+
+Agones can be installed on your Kubernetes cluster using several methods. Choose the approach that best fits your workflow and requirements.
+
+## Installation Methods
+
+<CardGroup cols={2}>
+  <Card title="Helm" href="/installation/helm" icon="chart-simple">
+    **Recommended for most users**
+    
+    Quick and simple installation using Helm charts with full configuration options.
+  </Card>
+
+  <Card title="Terraform" href="/installation/terraform" icon="code-branch">
+    **Infrastructure as Code**
+    
+    Automated cluster creation and Agones installation with version control.
+  </Card>
+
+  <Card title="YAML Manifests" icon="file-code">
+    **Direct Installation**
+    
+    Apply raw Kubernetes manifests for maximum control (advanced users).
+  </Card>
+
+  <Card title="Operator" icon="gears">
+    **Operator Pattern**
+    
+    Manage Agones lifecycle with a Kubernetes operator (experimental).
+  </Card>
+</CardGroup>
+
+## Quick Start with Helm
+
+The fastest way to get Agones running:
+
+<Steps>
+  <Step title="Add Helm Repository">
+    ```bash
+    helm repo add agones https://agones.dev/chart/stable
+    helm repo update
+    ```
+  </Step>
+
+  <Step title="Install Agones">
+    ```bash
+    helm install agones agones/agones \
+      --namespace agones-system \
+      --create-namespace \
+      --version 1.57.0-dev
+    ```
+  </Step>
+
+  <Step title="Verify Installation">
+    ```bash
+    kubectl get pods -n agones-system
+    ```
+    
+    You should see all Agones components running:
+    ```
+    NAME                                 READY   STATUS    RESTARTS   AGE
+    agones-allocator-xxx                 1/1     Running   0          60s
+    agones-allocator-yyy                 1/1     Running   0          60s
+    agones-allocator-zzz                 1/1     Running   0          60s
+    agones-controller-xxx                1/1     Running   0          60s
+    agones-controller-yyy                1/1     Running   0          60s
+    agones-extensions-xxx                1/1     Running   0          60s
+    agones-extensions-yyy                1/1     Running   0          60s
+    agones-ping-xxx                      1/1     Running   0          60s
+    agones-ping-yyy                      1/1     Running   0          60s
+    ```
+  </Step>
+</Steps>
+
+## Choosing an Installation Method
+
+### Helm Installation
+
+**Best for:**
+- Getting started quickly
+- Development and testing environments
+- Teams familiar with Helm
+- Easy upgrades and configuration management
+
+**Pros:**
+- Simple one-command installation
+- Easy to customize with values files
+- Built-in rollback capabilities
+- Helm hooks for upgrade/cleanup tasks
+
+**Cons:**
+- Requires Helm 3.x installed
+- Less control over individual resources
+
+[Learn more about Helm installation →](/installation/helm)
+
+### Terraform Installation
+
+**Best for:**
+- Production deployments
+- Infrastructure as Code workflows
+- Multi-environment management
+- Automated CI/CD pipelines
+
+**Pros:**
+- Complete infrastructure automation
+- Version-controlled configuration
+- Creates cluster and installs Agones in one workflow
+- Idempotent and declarative
+
+**Cons:**
+- Requires Terraform knowledge
+- Additional complexity for simple deployments
+- State management required
+
+[Learn more about Terraform installation →](/installation/terraform)
+
+### YAML Manifests
+
+**Best for:**
+- Advanced users needing full control
+- Air-gapped or restricted environments
+- Custom resource modifications
+- Understanding Agones internals
+
+**Pros:**
+- Maximum control and customization
+- No additional tools required (just kubectl)
+- Transparent resource management
+
+**Cons:**
+- More complex to manage
+- Manual upgrades required
+- No built-in rollback mechanism
+
+```bash Install with YAML
+kubectl apply -f https://raw.githubusercontent.com/googleforgames/agones/release-1.57.0/install/yaml/install.yaml
+```
+
+<Warning>
+YAML manifest installation is recommended only for advanced users. Most users should prefer Helm or Terraform.
+</Warning>
+
+## Installation Components
+
+Regardless of installation method, Agones installs the following components:
+
+### Custom Resource Definitions (CRDs)
+
+<CodeGroup>
+```yaml GameServer
+apiVersion: agones.dev/v1
+kind: GameServer
+metadata:
+  name: my-gameserver
+spec:
+  container: gameserver
+  ports:
+  - name: default
+    containerPort: 7654
+    protocol: UDP
+  template:
+    spec:
+      containers:
+      - name: gameserver
+        image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.36
+```
+
+```yaml Fleet
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  name: simple-game-server
+spec:
+  replicas: 10
+  template:
+    spec:
+      container: gameserver
+      ports:
+      - name: default
+        containerPort: 7654
+      template:
+        spec:
+          containers:
+          - name: gameserver
+            image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.36
+```
+
+```yaml FleetAutoscaler
+apiVersion: autoscaling.agones.dev/v1
+kind: FleetAutoscaler
+metadata:
+  name: simple-game-server-autoscaler
+spec:
+  fleetName: simple-game-server
+  policy:
+    type: Buffer
+    buffer:
+      bufferSize: 5
+      minReplicas: 10
+      maxReplicas: 100
+```
+</CodeGroup>
+
+### System Components
+
+<Tabs>
+  <Tab title="Controller">
+    The main Agones controller manages GameServer lifecycles, Fleet scaling, and resource reconciliation.
+    
+    **Replicas:** 2 (high availability)
+    
+    **Features:**
+    - GameServer state management
+    - Fleet and GameServerSet orchestration
+    - Health checking
+    - Port allocation
+    - Node selection
+  </Tab>
+  
+  <Tab title="Extensions">
+    Handles webhooks for validation and mutation of Agones resources.
+    
+    **Replicas:** 2 (high availability)
+    
+    **Features:**
+    - Admission webhooks
+    - Resource validation
+    - Default value injection
+    - API server extensions
+  </Tab>
+  
+  <Tab title="Allocator">
+    Provides game server allocation for matchmaking systems.
+    
+    **Replicas:** 3 (load distribution)
+    
+    **Features:**
+    - gRPC and REST APIs
+    - Multi-cluster allocation
+    - mTLS authentication
+    - Allocation strategies
+  </Tab>
+  
+  <Tab title="Ping Service">
+    UDP and HTTP ping service for latency testing and health checks.
+    
+    **Replicas:** 2
+    
+    **Features:**
+    - UDP echo server (port 50000)
+    - HTTP health endpoint (port 80)
+    - Load balancer integration
+  </Tab>
+</Tabs>
+
+## Namespace Configuration
+
+Agones components are installed in the `agones-system` namespace by default. Game servers can run in any namespace configured in the installation.
+
+```yaml Default Namespace Configuration
+gameservers:
+  namespaces:
+  - default
+  minPort: 7000
+  maxPort: 8000
+```
+
+To allow game servers in additional namespaces:
+
+```bash
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --set gameservers.namespaces='{default,game-servers,prod-servers}'
+```
+
+## Version Compatibility
+
+<Note>
+Agones follows semantic versioning. Always check the compatibility matrix before upgrading.
+</Note>
+
+| Agones Version | Kubernetes Version | Helm Version |
+|----------------|-------------------|---------------|
+| 1.57.0-dev     | 1.33+             | 3.0+          |
+| 1.56.x         | 1.32+             | 3.0+          |
+| 1.55.x         | 1.31+             | 3.0+          |
+
+## Post-Installation Verification
+
+After installation, verify Agones is working correctly:
+
+<Steps>
+  <Step title="Check Pod Status">
+    ```bash
+    kubectl get pods -n agones-system
+    ```
+    
+    All pods should be in `Running` state.
+  </Step>
+
+  <Step title="Verify CRDs">
+    ```bash
+    kubectl get crds | grep agones
+    ```
+    
+    You should see:
+    - `fleetautoscalers.autoscaling.agones.dev`
+    - `fleets.agones.dev`
+    - `gameserverallocationpolicies.multicluster.agones.dev`
+    - `gameservers.agones.dev`
+    - `gameserversets.agones.dev`
+  </Step>
+
+  <Step title="Test with Simple GameServer">
+    Create a test game server:
+    
+    ```bash
+    kubectl create -f https://raw.githubusercontent.com/googleforgames/agones/release-1.57.0/examples/simple-game-server/gameserver.yaml
+    ```
+    
+    Check its status:
+    ```bash
+    kubectl get gameserver
+    ```
+    
+    It should transition through states: `Creating` → `Starting` → `Ready`
+  </Step>
+
+  <Step title="Check Allocator Service">
+    ```bash
+    kubectl get service agones-allocator -n agones-system
+    ```
+    
+    Verify the allocator service has an external IP assigned.
+  </Step>
+</Steps>
+
+## Troubleshooting
+
+### Pods Not Starting
+
+Check pod events for errors:
+
+```bash
+kubectl describe pod <pod-name> -n agones-system
+```
+
+Common issues:
+- Insufficient resources on nodes
+- Image pull errors
+- Node taints preventing scheduling
+
+### CRDs Not Installing
+
+If CRDs fail to install:
+
+```bash
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --set agones.crds.install=true \
+  --set agones.crds.cleanupOnDelete=true
+```
+
+### Permission Errors
+
+Ensure your user has cluster-admin privileges:
+
+```bash
+kubectl auth can-i '*' '*' --all-namespaces
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Helm Installation" href="/installation/helm" icon="chart-simple">
+    Detailed Helm installation guide with configuration options
+  </Card>
+
+  <Card title="Terraform Installation" href="/installation/terraform" icon="code-branch">
+    Complete Terraform setup for cluster and Agones
+  </Card>
+
+  <Card title="Configuration" href="/installation/configuration" icon="sliders">
+    Explore all configuration options for Agones
+  </Card>
+
+  <Card title="Create Your First GameServer" href="/getting-started/first-gameserver" icon="gamepad">
+    Deploy and test your first game server
+  </Card>
+</CardGroup>

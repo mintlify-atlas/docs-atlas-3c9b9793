@@ -1,0 +1,717 @@
+---
+title: Helm Installation
+description: Install Agones using Helm charts with detailed configuration options
+---
+
+Helm is the recommended installation method for Agones, providing a simple, repeatable way to deploy and configure all components.
+
+## Prerequisites
+
+- Kubernetes cluster running version 1.33 or later
+- kubectl configured to access your cluster
+- Helm 3.x installed ([installation guide](https://helm.sh/docs/intro/install/))
+- Cluster-admin privileges or equivalent
+
+## Installation
+
+### Basic Installation
+
+<Steps>
+  <Step title="Add Agones Helm Repository">
+    Add the official Agones Helm repository:
+    
+    ```bash
+    helm repo add agones https://agones.dev/chart/stable
+    helm repo update
+    ```
+    
+    Verify the repository was added:
+    ```bash
+    helm search repo agones
+    ```
+  </Step>
+
+  <Step title="Install Agones">
+    Install Agones with default settings:
+    
+    ```bash
+    helm install agones agones/agones \
+      --namespace agones-system \
+      --create-namespace \
+      --version 1.57.0-dev
+    ```
+    
+    <Note>
+    Installation typically takes 2-3 minutes. Replace `1.57.0-dev` with the specific version you want to install.
+    </Note>
+  </Step>
+
+  <Step title="Verify Installation">
+    Check that all pods are running:
+    
+    ```bash
+    kubectl get pods -n agones-system
+    ```
+    
+    Expected output:
+    ```
+    NAME                                 READY   STATUS    RESTARTS   AGE
+    agones-allocator-xxx                 1/1     Running   0          2m
+    agones-allocator-yyy                 1/1     Running   0          2m
+    agones-allocator-zzz                 1/1     Running   0          2m
+    agones-controller-xxx                1/1     Running   0          2m
+    agones-controller-yyy                1/1     Running   0          2m
+    agones-extensions-xxx                1/1     Running   0          2m
+    agones-extensions-yyy                1/1     Running   0          2m
+    agones-ping-xxx                      1/1     Running   0          2m
+    agones-ping-yyy                      1/1     Running   0          2m
+    ```
+  </Step>
+</Steps>
+
+### Installation with Custom Values
+
+For production deployments, create a custom values file:
+
+<CodeGroup>
+```yaml values.yaml
+# Agones configuration
+agones:
+  # Image configuration
+  image:
+    registry: us-docker.pkg.dev/agones-images/release
+    tag: 1.57.0-dev
+    controller:
+      pullPolicy: IfNotPresent
+  
+  # Enable Prometheus metrics
+  metrics:
+    prometheusEnabled: true
+    prometheusServiceDiscovery: true
+    serviceMonitor:
+      enabled: true
+      interval: 30s
+  
+  # Controller configuration
+  controller:
+    replicas: 2
+    logLevel: info
+    numWorkers: 100
+    apiServerQPS: 400
+    apiServerQPSBurst: 500
+    resources:
+      requests:
+        cpu: 500m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 512Mi
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  # Extensions configuration
+  extensions:
+    replicas: 2
+    logLevel: info
+    resources:
+      requests:
+        cpu: 500m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 512Mi
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  # Allocator configuration
+  allocator:
+    install: true
+    replicas: 3
+    logLevel: info
+    apiServerQPS: 400
+    apiServerQPSBurst: 500
+    resources:
+      requests:
+        cpu: 500m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 512Mi
+    service:
+      serviceType: LoadBalancer
+      http:
+        enabled: true
+        port: 443
+      grpc:
+        enabled: true
+        port: 443
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  # Ping service configuration
+  ping:
+    install: true
+    replicas: 2
+    http:
+      expose: true
+      port: 80
+      serviceType: LoadBalancer
+    udp:
+      expose: true
+      port: 50000
+      serviceType: LoadBalancer
+  
+  # Feature gates
+  featureGates: "CountsAndLists=true&PortRanges=true&PlayerTracking=false"
+
+# Game server configuration
+gameservers:
+  namespaces:
+  - default
+  - game-servers
+  minPort: 7000
+  maxPort: 8000
+  lists:
+    maxItems: 1000
+```
+
+```yaml values-gke.yaml
+# GKE-specific configuration
+agones:
+  cloudProduct: "gke"
+  requireDedicatedNodes: true
+  
+  controller:
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  extensions:
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  allocator:
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  metrics:
+    stackdriverEnabled: true
+    stackdriverProjectID: "your-project-id"
+
+gameservers:
+  namespaces:
+  - default
+  minPort: 7000
+  maxPort: 8000
+```
+
+```yaml values-eks.yaml
+# EKS-specific configuration
+agones:
+  cloudProduct: "eks"
+  requireDedicatedNodes: true
+  
+  # EKS requires hostNetwork mode for extensions
+  extensions:
+    hostNetwork: true
+    webhooks:
+      port: 8443  # Changed from default to avoid conflicts
+    http:
+      port: 8081  # Changed from default to avoid conflicts
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  controller:
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  allocator:
+    service:
+      serviceType: LoadBalancer
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+
+gameservers:
+  namespaces:
+  - default
+  minPort: 7000
+  maxPort: 8000
+```
+
+```yaml values-aks.yaml
+# AKS-specific configuration
+agones:
+  cloudProduct: "aks"
+  requireDedicatedNodes: true
+  
+  controller:
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  extensions:
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  allocator:
+    service:
+      serviceType: LoadBalancer
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+  
+  ping:
+    http:
+      serviceType: LoadBalancer
+    udp:
+      serviceType: LoadBalancer
+
+gameservers:
+  namespaces:
+  - default
+  minPort: 7000
+  maxPort: 8000
+```
+</CodeGroup>
+
+Install with your custom values:
+
+```bash
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --values values.yaml
+```
+
+## Configuration Options
+
+### Image Configuration
+
+```yaml
+agones:
+  image:
+    registry: us-docker.pkg.dev/agones-images/release  # Image registry
+    tag: 1.57.0-dev                                     # Agones version
+    controller:
+      name: agones-controller
+      pullPolicy: IfNotPresent                          # Always, IfNotPresent, Never
+    extensions:
+      name: agones-extensions
+      pullPolicy: IfNotPresent
+    sdk:
+      name: agones-sdk
+      cpuRequest: 30m                                   # SDK sidecar CPU request
+      cpuLimit: 0                                       # 0 = no limit
+      memoryRequest: 0                                  # 0 = no limit
+      memoryLimit: 0                                    # 0 = no limit
+      alwaysPull: false                                 # Always pull SDK sidecar
+    allocator:
+      name: agones-allocator
+      pullPolicy: IfNotPresent
+    ping:
+      name: agones-ping
+      pullPolicy: IfNotPresent
+```
+
+### Controller Configuration
+
+```yaml
+agones:
+  controller:
+    replicas: 2                                # Number of controller replicas
+    logLevel: info                            # debug, info, warn, error
+    numWorkers: 100                           # Number of worker goroutines
+    apiServerQPS: 400                         # Queries per second to API server
+    apiServerQPSBurst: 500                    # Burst QPS to API server
+    maxCreationParallelism: 16                # Max parallel GameServer creations
+    maxGameServerCreationsPerBatch: 64        # Max GameServers created per batch
+    maxDeletionParallelism: 64                # Max parallel GameServer deletions
+    maxGameServerDeletionsPerBatch: 64        # Max GameServers deleted per batch
+    maxPodPendingCount: 5000                  # Max pods in pending state
+    persistentLogs: true                      # Enable persistent logging
+    persistentLogsSizeLimitMB: 10000          # Log size limit in MB
+    allocationBatchWaitTime: 500ms            # Wait time for batch allocations
+    
+    resources:
+      requests:
+        cpu: 500m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 512Mi
+    
+    nodeSelector: {}
+    tolerations:
+    - key: "agones.dev/agones-system"
+      operator: "Equal"
+      value: "true"
+      effect: "NoExecute"
+    
+    healthCheck:
+      initialDelaySeconds: 3
+      periodSeconds: 3
+      failureThreshold: 3
+      timeoutSeconds: 1
+    
+    pdb:
+      minAvailable: 1                         # PodDisruptionBudget
+```
+
+### Allocator Configuration
+
+```yaml
+agones:
+  allocator:
+    install: true                             # Install allocator
+    replicas: 3                               # Number of allocator replicas
+    logLevel: info
+    apiServerQPS: 400
+    apiServerQPSBurst: 500
+    
+    service:
+      name: agones-allocator
+      serviceType: LoadBalancer               # LoadBalancer, NodePort, ClusterIP
+      loadBalancerIP: ""                      # Static IP (if supported)
+      annotations: {}                         # Service annotations
+      http:
+        enabled: true
+        port: 443
+        targetPort: 8443
+      grpc:
+        enabled: true
+        port: 443
+        targetPort: 8443
+    
+    # TLS configuration
+    generateTLS: true                         # Auto-generate TLS certificates
+    tlsCert: ""                               # Custom TLS certificate
+    tlsKey: ""                                # Custom TLS key
+    generateClientTLS: true                   # Generate client certificates
+    disableMTLS: false                        # Disable mutual TLS
+    disableTLS: false                         # Disable TLS entirely
+    
+    # Multi-cluster allocation
+    remoteAllocationTimeout: 10s
+    totalRemoteAllocationTimeout: 30s
+    
+    resources:
+      requests:
+        cpu: 500m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 512Mi
+```
+
+### Game Server Configuration
+
+```yaml
+gameservers:
+  namespaces:                                 # Namespaces where GameServers can be created
+  - default
+  - game-servers
+  minPort: 7000                               # Minimum port for dynamic allocation
+  maxPort: 8000                               # Maximum port for dynamic allocation
+  
+  additionalPortRanges: {}                    # Additional named port ranges
+    # Requires PortRanges feature gate
+    # game: [9000, 10000]
+    # voice: [20000, 21000]
+  
+  podPreserveUnknownFields: false             # Preserve unknown fields in pod spec
+  
+  lists:
+    maxItems: 1000                            # Max items in CountsAndLists feature
+```
+
+### Metrics and Monitoring
+
+```yaml
+agones:
+  metrics:
+    prometheusEnabled: true                   # Enable Prometheus metrics
+    prometheusServiceDiscovery: true          # Enable service discovery
+    
+    # Prometheus ServiceMonitor (requires prometheus-operator)
+    serviceMonitor:
+      enabled: false                          # Enable ServiceMonitor CRD
+      interval: 30s                           # Scrape interval
+      additionalLabels: {}                    # Additional labels
+    
+    # Google Cloud Stackdriver (GKE only)
+    stackdriverEnabled: false
+    stackdriverProjectID: ""
+    stackdriverLabels: ""
+```
+
+### Feature Gates
+
+Enable or disable Agones features:
+
+```yaml
+agones:
+  featureGates: "CountsAndLists=true&PortRanges=true&PlayerTracking=false"
+```
+
+Available feature gates:
+
+<Tabs>
+  <Tab title="Stable">
+    **Stable features** (always enabled):
+    
+    - `DisableResyncOnSDKServer` - Optimize SDK server performance
+    - `AutopilotPassthroughPort` - GKE Autopilot port passthrough
+  </Tab>
+  
+  <Tab title="Beta">
+    **Beta features** (enabled by default):
+    
+    - `CountsAndLists=true` - Counts and Lists for GameServers
+    - `GKEAutopilotExtendedDurationPods=true` - Extended duration pods on GKE Autopilot
+    - `PortPolicyNone=true` - Disable port allocation for GameServers
+    - `PortRanges=true` - Multiple port ranges
+    - `ScheduledAutoscaler=true` - Schedule-based autoscaling
+    - `RollingUpdateFix=true` - Improved rolling update behavior
+    - `SidecarContainers=true` - Additional sidecar containers
+    - `FleetAutoscaleRequestMetaData=true` - Metadata in autoscaler requests
+  </Tab>
+  
+  <Tab title="Alpha">
+    **Alpha features** (disabled by default):
+    
+    - `PlayerAllocationFilter=false` - Filter allocations by player
+    - `PlayerTracking=false` - Track connected players
+    - `WasmAutoscaler=false` - WebAssembly-based autoscaling
+  </Tab>
+  
+  <Tab title="Dev">
+    **Dev features** (experimental):
+    
+    - `ProcessorAllocator=false` - Processor-based allocation
+    - `Example=false` - Example feature gate
+  </Tab>
+</Tabs>
+
+### RBAC and Service Accounts
+
+```yaml
+agones:
+  rbacEnabled: true                           # Enable RBAC
+  registerServiceAccounts: true               # Create service accounts
+  
+  serviceaccount:
+    controller:
+      name: agones-controller
+      annotations: {}
+    allocator:
+      name: agones-allocator
+      annotations: {}
+    sdk:
+      name: agones-sdk
+      annotations: {}
+```
+
+### Custom Resource Definitions
+
+```yaml
+agones:
+  crds:
+    install: true                             # Install CRDs
+    cleanupOnDelete: true                     # Remove CRDs on uninstall
+    cleanupJobTTL: 60                         # Cleanup job TTL in seconds
+```
+
+<Warning>
+Setting `cleanupOnDelete: true` will **delete all GameServers, Fleets, and related resources** when uninstalling Agones. Use with caution in production.
+</Warning>
+
+## Installation Patterns
+
+### Development Environment
+
+```bash
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --set agones.controller.logLevel=debug \
+  --set agones.allocator.replicas=1 \
+  --set agones.controller.replicas=1 \
+  --set agones.extensions.replicas=1 \
+  --set agones.ping.replicas=1
+```
+
+### Production Environment
+
+```bash
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --values values-production.yaml \
+  --wait \
+  --timeout 10m
+```
+
+### With Monitoring Stack
+
+```bash
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --set agones.metrics.prometheusEnabled=true \
+  --set agones.metrics.serviceMonitor.enabled=true \
+  --set agones.metrics.serviceMonitor.interval=30s
+```
+
+## Upgrading Agones
+
+<Steps>
+  <Step title="Update Helm Repository">
+    ```bash
+    helm repo update
+    ```
+  </Step>
+
+  <Step title="Check Available Versions">
+    ```bash
+    helm search repo agones --versions
+    ```
+  </Step>
+
+  <Step title="Review Upgrade Notes">
+    Check the [Agones release notes](https://github.com/googleforgames/agones/releases) for breaking changes.
+  </Step>
+
+  <Step title="Upgrade Agones">
+    ```bash
+    helm upgrade agones agones/agones \
+      --namespace agones-system \
+      --version 1.57.0-dev \
+      --values values.yaml
+    ```
+  </Step>
+
+  <Step title="Verify Upgrade">
+    ```bash
+    kubectl get pods -n agones-system
+    helm list -n agones-system
+    ```
+  </Step>
+</Steps>
+
+### Rollback
+
+If the upgrade fails, rollback to the previous version:
+
+```bash
+helm rollback agones -n agones-system
+```
+
+## Uninstalling Agones
+
+<Warning>
+Uninstalling Agones will delete all game servers and related resources if `cleanupOnDelete` is enabled.
+</Warning>
+
+```bash Uninstall Agones
+helm uninstall agones --namespace agones-system
+```
+
+```bash Delete Namespace
+kubectl delete namespace agones-system
+```
+
+## Troubleshooting
+
+### Check Helm Release Status
+
+```bash
+helm status agones -n agones-system
+helm get values agones -n agones-system
+helm get manifest agones -n agones-system
+```
+
+### Debug Installation Failures
+
+```bash
+helm install agones agones/agones \
+  --namespace agones-system \
+  --create-namespace \
+  --debug \
+  --dry-run
+```
+
+### Common Issues
+
+<AccordionGroup>
+  <Accordion title="CRD Installation Failed">
+    Manually install CRDs:
+    ```bash
+    kubectl apply -f https://raw.githubusercontent.com/googleforgames/agones/release-1.57.0/install/helm/agones/templates/crds/
+    ```
+  </Accordion>
+
+  <Accordion title="Pods Not Scheduling">
+    Check node taints and tolerations:
+    ```bash
+    kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints
+    kubectl describe pod <pod-name> -n agones-system
+    ```
+  </Accordion>
+
+  <Accordion title="Webhook Certificate Errors">
+    Regenerate TLS certificates:
+    ```bash
+    helm upgrade agones agones/agones \
+      --namespace agones-system \
+      --set agones.controller.generateTLS=true \
+      --set agones.extensions.generateTLS=true
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Configuration Reference" href="/installation/configuration" icon="sliders">
+    Complete configuration options reference
+  </Card>
+
+  <Card title="Create Your First GameServer" href="/getting-started/first-gameserver" icon="gamepad">
+    Deploy and test a game server
+  </Card>
+</CardGroup>

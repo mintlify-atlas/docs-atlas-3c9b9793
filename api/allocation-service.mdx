@@ -1,0 +1,436 @@
+---
+title: 'AllocationService'
+description: 'Complete reference for the Agones AllocationService gRPC API'
+---
+
+## Service Definition
+
+The `AllocationService` provides game server allocation capabilities through a gRPC interface.
+
+```protobuf
+service AllocationService {
+  rpc Allocate(AllocationRequest) returns (AllocationResponse);
+}
+```
+
+## Allocate
+
+Allocates a game server from the available fleet based on the specified criteria.
+
+### Request: AllocationRequest
+
+<ParamField path="namespace" type="string" required>
+  The Kubernetes namespace hosting the target fleet of game servers to be allocated.
+</ParamField>
+
+<ParamField path="multiClusterSetting" type="MultiClusterSetting">
+  Configuration for multi-cluster allocation. If specified, multi-cluster policies are applied. Otherwise, allocation happens locally within the cluster.
+</ParamField>
+
+<ParamField path="scheduling" type="SchedulingStrategy" default="Packed">
+  The scheduling strategy for selecting nodes. Available strategies:
+  
+  - `Packed` (0): Allocates game servers on the least number of nodes to maximize resource efficiency
+  - `Distributed` (1): Spreads allocations across nodes for load distribution
+</ParamField>
+
+<ParamField path="metadata" type="MetaPatch">
+  Custom metadata (labels and annotations) to add to the game server at allocation time. Use this to pass session-specific data to the server.
+</ParamField>
+
+<ParamField path="gameServerSelectors" type="GameServerSelector[]">
+  Ordered list of game server label selectors. The allocator tries each selector in order until a match is found. Useful for smoke testing new game server versions or implementing fallback logic.
+  
+  <Expandable title="GameServerSelector fields">
+    <ResponseField name="matchLabels" type="map<string, string>">
+      Label key-value pairs that game servers must match.
+    </ResponseField>
+    
+    <ResponseField name="gameServerState" type="GameServerState">
+      Filter by game server state:
+      - `READY` (0): Server is ready for allocation
+      - `ALLOCATED` (1): Server is already allocated
+    </ResponseField>
+    
+    <ResponseField name="players" type="PlayerSelector">
+      Filter based on player capacity.
+      
+      <Expandable title="PlayerSelector fields">
+        <ResponseField name="minAvailable" type="uint64">
+          Minimum available player slots required.
+        </ResponseField>
+        <ResponseField name="maxAvailable" type="uint64">
+          Maximum available player slots allowed.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+    
+    <ResponseField name="counters" type="map<string, CounterSelector>">
+      **[Stage: Beta] [FeatureFlag: CountsAndLists]**
+      
+      Filter based on counter values.
+      
+      <Expandable title="CounterSelector fields">
+        <ResponseField name="minCount" type="int64" default="0">
+          Minimum count value required.
+        </ResponseField>
+        <ResponseField name="maxCount" type="int64" default="0">
+          Maximum count value allowed (0 means unlimited).
+        </ResponseField>
+        <ResponseField name="minAvailable" type="int64" default="0">
+          Minimum available capacity required.
+        </ResponseField>
+        <ResponseField name="maxAvailable" type="int64" default="0">
+          Maximum available capacity allowed (0 means unlimited).
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+    
+    <ResponseField name="lists" type="map<string, ListSelector>">
+      **[Stage: Beta] [FeatureFlag: CountsAndLists]**
+      
+      Filter based on list values.
+      
+      <Expandable title="ListSelector fields">
+        <ResponseField name="containsValue" type="string">
+          Only match game servers where the list contains this value (empty string ignores this field).
+        </ResponseField>
+        <ResponseField name="minAvailable" type="int64" default="0">
+          Minimum available capacity in the list.
+        </ResponseField>
+        <ResponseField name="maxAvailable" type="int64" default="0">
+          Maximum available capacity in the list (0 means unlimited).
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="priorities" type="Priority[]">
+  **[Stage: Beta] [FeatureFlag: CountsAndLists]**
+  
+  Priority configuration for sorting game servers. Priorities are evaluated in descending order of importance (position 0 is checked first).
+  
+  - For **Packed** strategy: Acts as a tie-breaker within least-utilized infrastructure
+  - For **Distributed** strategy: Determines the complete sort order for allocation
+  
+  <Expandable title="Priority fields">
+    <ResponseField name="type" type="Type">
+      The type of resource to prioritize:
+      - `Counter` (0): Sort by a Counter's capacity
+      - `List` (1): Sort by a List's capacity
+    </ResponseField>
+    
+    <ResponseField name="key" type="string">
+      The name of the Counter or List. If not found on a game server, it has no impact on that server's priority.
+    </ResponseField>
+    
+    <ResponseField name="order" type="Order">
+      Sort order:
+      - `Ascending` (0): Prefer smaller capacity values
+      - `Descending` (1): Prefer larger capacity values
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="counters" type="map<string, CounterAction>">
+  **[Stage: Beta] [FeatureFlag: CountsAndLists]**
+  
+  Actions to perform on Counters during allocation.
+  
+  <Expandable title="CounterAction fields">
+    <ResponseField name="action" type="string">
+      Action to perform: `"Increment"` or `"Decrement"` the Counter's count. Must also define `amount`.
+    </ResponseField>
+    
+    <ResponseField name="amount" type="int64">
+      The amount to increment or decrement (must be positive).
+    </ResponseField>
+    
+    <ResponseField name="capacity" type="int64">
+      Update the maximum capacity to this value (range: 0 to int64 max).
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="lists" type="map<string, ListAction>">
+  **[Stage: Beta] [FeatureFlag: CountsAndLists]**
+  
+  Actions to perform on Lists during allocation.
+  
+  <Expandable title="ListAction fields">
+    <ResponseField name="addValues" type="string[]">
+      Values to append to the List. Duplicate values are ignored.
+    </ResponseField>
+    
+    <ResponseField name="capacity" type="int64">
+      Update the maximum capacity (range: 0 to 1000).
+    </ResponseField>
+    
+    <ResponseField name="deleteValues" type="string[]">
+      Values to remove from the List. Non-existent values are ignored.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="requiredGameServerSelector" type="GameServerSelector" deprecated>
+  **Deprecated**: Use `gameServerSelectors` instead. This field is ignored if `gameServerSelectors` is set.
+</ParamField>
+
+<ParamField path="preferredGameServerSelectors" type="GameServerSelector[]" deprecated>
+  **Deprecated**: Use `gameServerSelectors` instead. This field is ignored if `gameServerSelectors` is set.
+</ParamField>
+
+<ParamField path="metaPatch" type="MetaPatch" deprecated>
+  **Deprecated**: Use `metadata` instead. This field is ignored if `metadata` is set.
+</ParamField>
+
+### Response: AllocationResponse
+
+<ResponseField name="gameServerName" type="string">
+  The name of the allocated game server resource.
+</ResponseField>
+
+<ResponseField name="ports" type="GameServerStatusPort[]">
+  The network ports exposed by the allocated game server.
+  
+  <Expandable title="GameServerStatusPort fields">
+    <ResponseField name="name" type="string">
+      The name of the port.
+    </ResponseField>
+    <ResponseField name="port" type="int32">
+      The port number.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="address" type="string">
+  The primary IP address at which the game server can be reached.
+</ResponseField>
+
+<ResponseField name="addresses" type="GameServerStatusAddress[]">
+  All addresses at which the game server can be reached (copy of Node.Status.addresses).
+  
+  <Expandable title="GameServerStatusAddress fields">
+    <ResponseField name="type" type="string">
+      The address type (e.g., "ExternalIP", "InternalIP", "Hostname").
+    </ResponseField>
+    <ResponseField name="address" type="string">
+      The address value.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="nodeName" type="string">
+  The name of the Kubernetes node hosting the game server.
+</ResponseField>
+
+<ResponseField name="source" type="string">
+  The source cluster if multi-cluster allocation was used.
+</ResponseField>
+
+<ResponseField name="metadata" type="GameServerMetadata">
+  The metadata of the allocated game server.
+  
+  <Expandable title="GameServerMetadata fields">
+    <ResponseField name="labels" type="map<string, string>">
+      Labels applied to the game server.
+    </ResponseField>
+    <ResponseField name="annotations" type="map<string, string>">
+      Annotations applied to the game server.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="counters" type="map<string, CounterStatus>">
+  **[Beta, CountsAndLists feature flag]**
+  
+  Status of Counters on the allocated game server.
+  
+  <Expandable title="CounterStatus fields">
+    <ResponseField name="count" type="int64">
+      Current count value.
+    </ResponseField>
+    <ResponseField name="capacity" type="int64">
+      Maximum capacity.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="lists" type="map<string, ListStatus>">
+  **[Beta, CountsAndLists feature flag]**
+  
+  Status of Lists on the allocated game server.
+  
+  <Expandable title="ListStatus fields">
+    <ResponseField name="values" type="string[]">
+      Current values in the list.
+    </ResponseField>
+    <ResponseField name="capacity" type="int64">
+      Maximum capacity.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Supporting Types
+
+### MultiClusterSetting
+
+Specifies settings for multi-cluster allocation.
+
+<ParamField path="enabled" type="bool" default="false">
+  If set to true, multi-cluster allocation is enabled.
+</ParamField>
+
+<ParamField path="policySelector" type="LabelSelector">
+  Selects which multi-cluster allocation policies to apply. If not specified, all policies are applied.
+  
+  <Expandable title="LabelSelector fields">
+    <ResponseField name="matchLabels" type="map<string, string>">
+      Label key-value pairs to match against policies.
+    </ResponseField>
+  </Expandable>
+</ParamField>
+
+### MetaPatch
+
+Metadata to patch the game server at allocation time.
+
+<ParamField path="labels" type="map<string, string>">
+  Labels to add or update on the game server.
+</ParamField>
+
+<ParamField path="annotations" type="map<string, string>">
+  Annotations to add or update on the game server.
+</ParamField>
+
+## Example Usage
+
+<CodeGroup>
+```go Go
+import (
+    "context"
+    pb "agones.dev/agones/pkg/allocation/go"
+)
+
+client := pb.NewAllocationServiceClient(conn)
+
+req := &pb.AllocationRequest{
+    Namespace: "default",
+    GameServerSelectors: []*pb.GameServerSelector{
+        {
+            MatchLabels: map[string]string{
+                "game": "my-game",
+                "version": "1.0",
+            },
+            GameServerState: pb.GameServerSelector_READY,
+        },
+    },
+    Scheduling: pb.AllocationRequest_Packed,
+    Metadata: &pb.MetaPatch{
+        Labels: map[string]string{
+            "session-id": "abc123",
+        },
+    },
+}
+
+resp, err := client.Allocate(context.Background(), req)
+if err != nil {
+    // Handle error
+}
+
+// Connect players to resp.Address and resp.Ports
+```
+
+```javascript Node.js
+const grpc = require('@grpc/grpc-js');
+const protoLoader = require('@grpc/proto-loader');
+
+const packageDefinition = protoLoader.loadSync('allocation.proto');
+const allocationProto = grpc.loadPackageDefinition(packageDefinition).allocation;
+
+const client = new allocationProto.AllocationService(
+  'allocator.example.com:443',
+  grpc.credentials.createSsl()
+);
+
+const request = {
+  namespace: 'default',
+  gameServerSelectors: [
+    {
+      matchLabels: {
+        game: 'my-game',
+        version: '1.0'
+      },
+      gameServerState: 0 // READY
+    }
+  ],
+  scheduling: 0, // Packed
+  metadata: {
+    labels: {
+      'session-id': 'abc123'
+    }
+  }
+};
+
+client.Allocate(request, (error, response) => {
+  if (error) {
+    // Handle error
+  }
+  // Connect players to response.address and response.ports
+});
+```
+
+```python Python
+import grpc
+from agones.allocation import allocation_pb2, allocation_pb2_grpc
+
+channel = grpc.secure_channel(
+    'allocator.example.com:443',
+    grpc.ssl_channel_credentials()
+)
+stub = allocation_pb2_grpc.AllocationServiceStub(channel)
+
+request = allocation_pb2.AllocationRequest(
+    namespace='default',
+    gameServerSelectors=[
+        allocation_pb2.GameServerSelector(
+            matchLabels={
+                'game': 'my-game',
+                'version': '1.0'
+            },
+            gameServerState=allocation_pb2.GameServerSelector.READY
+        )
+    ],
+    scheduling=allocation_pb2.AllocationRequest.Packed,
+    metadata=allocation_pb2.MetaPatch(
+        labels={'session-id': 'abc123'}
+    )
+)
+
+response = stub.Allocate(request)
+# Connect players to response.address and response.ports
+```
+</CodeGroup>
+
+## HTTP Gateway
+
+The Allocate RPC is also available via HTTP/JSON:
+
+```bash
+POST /gameserverallocation
+Content-Type: application/json
+
+{
+  "namespace": "default",
+  "gameServerSelectors": [
+    {
+      "matchLabels": {
+        "game": "my-game"
+      },
+      "gameServerState": "READY"
+    }
+  ],
+  "scheduling": "Packed"
+}
+```

@@ -1,0 +1,536 @@
+---
+title: GameServerAllocation
+description: Complete API reference for the GameServerAllocation custom resource
+---
+
+A `GameServerAllocation` is used to allocate a GameServer from a Fleet, GameServerSet, or any set of GameServers that match specified selectors. The allocation process finds a suitable GameServer, marks it as Allocated, and returns its connection information.
+
+## API Version
+
+`allocation.agones.dev/v1`
+
+## Kind
+
+`GameServerAllocation`
+
+## Resource Structure
+
+<CodeGroup>
+```yaml Basic Allocation
+apiVersion: allocation.agones.dev/v1
+kind: GameServerAllocation
+metadata:
+  name: allocation-example
+spec:
+  selectors:
+    - matchLabels:
+        agones.dev/fleet: green-fleet
+    - matchLabels:
+        agones.dev/fleet: blue-fleet
+  scheduling: Packed
+  metadata:
+    labels:
+      mode: deathmatch
+    annotations:
+      map: garden22
+```
+
+```yaml Advanced Allocation with Counters/Lists
+apiVersion: allocation.agones.dev/v1
+kind: GameServerAllocation
+metadata:
+  name: advanced-allocation
+spec:
+  selectors:
+    - matchLabels:
+        game: shooter
+      gameServerState: Ready
+      counters:
+        rooms:
+          minCount: 1
+          maxCount: 10
+          minAvailable: 2
+      lists:
+        players:
+          containsValue: "x6k8z"
+          minAvailable: 5
+  scheduling: Packed
+  priorities:
+    - type: Counter
+      key: rooms
+      order: Ascending
+  counters:
+    rooms:
+      action: Increment
+      amount: 1
+      capacity: 100
+  lists:
+    players:
+      addValues:
+        - player123
+        - player456
+      capacity: 50
+```
+</CodeGroup>
+
+## Spec Fields
+
+The `spec` field defines the allocation criteria and actions.
+
+### selectors
+
+<ParamField path="spec.selectors" type="array">
+  Ordered list of GameServer label selectors. If the first selector finds no match, the allocation attempts the second selector, and so on. This is useful for fallback scenarios like canary testing.
+  
+  **Note:** Either use `selectors` or the deprecated `required`/`preferred` fields, not both.
+</ParamField>
+
+<Expandable title="Selector Configuration">
+  Each selector can include:
+  
+  <ParamField path="spec.selectors[].matchLabels" type="map[string]string">
+    Key-value pairs that GameServers must match. All labels must match.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].matchExpressions" type="array">
+    List of label selector requirements. Supports operators like `In`, `NotIn`, `Exists`, `DoesNotExist`.
+    
+    Example: `{key: tier, operator: In, values: [cache, backend]}`
+  </ParamField>
+
+  <ParamField path="spec.selectors[].gameServerState" type="string" default="Ready">
+    GameServer state to filter by. Options:
+    
+    - `Ready` - Select Ready GameServers (default)
+    - `Allocated` - Select already Allocated GameServers (useful with label/annotation selectors for session re-connection)
+  </ParamField>
+
+  <ParamField path="spec.selectors[].players" type="object">
+    **Alpha Feature** (PlayerAllocationFilter flag)
+    
+    Filter based on player capacity.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].players.minAvailable" type="int64" default="0">
+    Minimum available player slots (capacity - count). Must be non-negative.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].players.maxAvailable" type="int64" default="0">
+    Maximum available player slots. 0 means unlimited. Must be non-negative and ≥ minAvailable.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].counters" type="map[string]CounterSelector">
+    **Beta Feature** (CountsAndLists flag)
+    
+    Filter based on counter values and available capacity.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].counters[key].minCount" type="int64" default="0">
+    Minimum current count value. Must be non-negative.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].counters[key].maxCount" type="int64" default="0">
+    Maximum current count value. 0 means unlimited (max int64). Must be non-negative.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].counters[key].minAvailable" type="int64" default="0">
+    Minimum available capacity (capacity - count). Must be non-negative.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].counters[key].maxAvailable" type="int64" default="0">
+    Maximum available capacity. 0 means unlimited (max int64). Must be non-negative.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].lists" type="map[string]ListSelector">
+    **Beta Feature** (CountsAndLists flag)
+    
+    Filter based on list values and available capacity.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].lists[key].containsValue" type="string">
+    Only match GameServers that contain this value in the list. Empty string matches all.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].lists[key].minAvailable" type="int64" default="0">
+    Minimum available capacity (capacity - value count). Must be non-negative.
+  </ParamField>
+
+  <ParamField path="spec.selectors[].lists[key].maxAvailable" type="int64" default="0">
+    Maximum available capacity. 0 means unlimited (max int64). Must be non-negative.
+  </ParamField>
+</Expandable>
+
+### required (Deprecated)
+
+<ParamField path="spec.required" type="object">
+  **Deprecated:** Use `selectors` instead.
+  
+  GameServer selector from which to choose GameServers. If `selectors` is set, this field is ignored.
+</ParamField>
+
+### preferred (Deprecated)
+
+<ParamField path="spec.preferred" type="array">
+  **Deprecated:** Use `selectors` instead.
+  
+  Ordered list of preferred GameServer selectors. If `selectors` is set, this field is ignored.
+</ParamField>
+
+### scheduling
+
+<ParamField path="spec.scheduling" type="string" default="Packed">
+  Defines how GameServers are organized for selection:
+  
+  - `Packed` - Aimed at dynamic clusters (cloud), bin packs onto nodes for efficient resource usage
+  - `Distributed` - Aimed at static clusters, distributes across nodes for fault tolerance
+</ParamField>
+
+### priorities
+
+<ParamField path="spec.priorities" type="array">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Alters the order in which GameServers are searched. Priority sorting is in descending importance (position 0 checked first).
+  
+  - For `Packed`: Priority list is the tie-breaker within least-utilized infrastructure
+  - For `Distributed`: Entire selection is sorted by this priority list
+</ParamField>
+
+<Expandable title="Priority Configuration">
+  <ParamField path="spec.priorities[].type" type="string" required>
+    Priority type. Options: `Counter`, `List`
+  </ParamField>
+
+  <ParamField path="spec.priorities[].key" type="string" required>
+    Name of the Counter or List. No effect if not found on GameServers.
+  </ParamField>
+
+  <ParamField path="spec.priorities[].order" type="string" default="Ascending">
+    Sort order:
+    
+    - `Ascending` - Smaller available capacity preferred
+    - `Descending` - Larger available capacity preferred
+  </ParamField>
+</Expandable>
+
+### metadata
+
+<ParamField path="spec.metadata" type="object">
+  Custom metadata added to the GameServer at allocation time. Useful for passing session-specific data.
+</ParamField>
+
+<Expandable title="Metadata Configuration">
+  <ParamField path="spec.metadata.labels" type="map[string]string">
+    Labels to add or update on the allocated GameServer.
+  </ParamField>
+
+  <ParamField path="spec.metadata.annotations" type="map[string]string">
+    Annotations to add or update on the allocated GameServer.
+  </ParamField>
+</Expandable>
+
+### counters
+
+<ParamField path="spec.counters" type="map[string]CounterAction">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Counter actions to perform during allocation.
+</ParamField>
+
+<Expandable title="Counter Actions">
+  <ParamField path="spec.counters[key].action" type="string">
+    Action to perform. Options: `Increment`, `Decrement`
+    
+    Must be specified if `amount` is set.
+  </ParamField>
+
+  <ParamField path="spec.counters[key].amount" type="int64">
+    Amount to increment or decrement. Must be positive. Must be specified if `action` is set.
+  </ParamField>
+
+  <ParamField path="spec.counters[key].capacity" type="int64">
+    Update the counter's maximum capacity to this value. Min 0, Max int64. Must be non-negative.
+  </ParamField>
+</Expandable>
+
+### lists
+
+<ParamField path="spec.lists" type="map[string]ListAction">
+  **Beta Feature** (CountsAndLists flag)
+  
+  List actions to perform during allocation.
+</ParamField>
+
+<Expandable title="List Actions">
+  <ParamField path="spec.lists[key].addValues" type="array of strings">
+    Values to append to the list. Duplicate values are ignored.
+  </ParamField>
+
+  <ParamField path="spec.lists[key].deleteValues" type="array of strings">
+    Values to remove from the list. Non-existent values are ignored.
+  </ParamField>
+
+  <ParamField path="spec.lists[key].capacity" type="int64">
+    Update the list's maximum capacity. Min 0, Max 1000. Must be non-negative.
+  </ParamField>
+</Expandable>
+
+### multiClusterSetting
+
+<ParamField path="spec.multiClusterSetting" type="object">
+  Configuration for multi-cluster allocation. If specified, allocation can span multiple clusters.
+</ParamField>
+
+<Expandable title="Multi-Cluster Configuration">
+  <ParamField path="spec.multiClusterSetting.enabled" type="boolean" default="false">
+    Whether multi-cluster allocation is enabled.
+  </ParamField>
+
+  <ParamField path="spec.multiClusterSetting.policySelector" type="object">
+    Label selector for choosing which multi-cluster policies to apply.
+  </ParamField>
+</Expandable>
+
+## Status Fields
+
+The `status` field contains the allocation result.
+
+### state
+
+<ResponseField name="status.state" type="string">
+  Allocation state. Possible values:
+  
+  - `Allocated` - Allocation successful
+  - `UnAllocated` - No suitable GameServer found
+  - `Contention` - Allocation failed due to race condition/contention
+</ResponseField>
+
+### gameServerName
+
+<ResponseField name="status.gameServerName" type="string">
+  Name of the allocated GameServer. Empty if allocation failed.
+</ResponseField>
+
+### ports
+
+<ResponseField name="status.ports" type="array">
+  Array of ports exposed by the allocated GameServer.
+</ResponseField>
+
+<Expandable title="Port Fields">
+  <ResponseField name="status.ports[].name" type="string">
+    Port name.
+  </ResponseField>
+
+  <ResponseField name="status.ports[].port" type="int32">
+    Port number to connect to.
+  </ResponseField>
+</Expandable>
+
+### address
+
+<ResponseField name="status.address" type="string">
+  Primary IP address or hostname to connect to the GameServer.
+</ResponseField>
+
+### addresses
+
+<ResponseField name="status.addresses" type="array">
+  All available addresses for the GameServer (internal IP, external IP, hostname).
+</ResponseField>
+
+<Expandable title="Address Fields">
+  <ResponseField name="status.addresses[].type" type="string">
+    Address type (e.g., `InternalIP`, `ExternalIP`, `Hostname`).
+  </ResponseField>
+
+  <ResponseField name="status.addresses[].address" type="string">
+    Address value.
+  </ResponseField>
+</Expandable>
+
+### nodeName
+
+<ResponseField name="status.nodeName" type="string">
+  Kubernetes node hosting the allocated GameServer.
+</ResponseField>
+
+### source
+
+<ResponseField name="status.source" type="string">
+  Source of the allocation:
+  
+  - `local` - Allocated from local cluster
+  - `<endpoint>` - Allocated from remote cluster (endpoint of remote agones-allocator)
+</ResponseField>
+
+### metadata
+
+<ResponseField name="status.metadata" type="object">
+  Metadata from the allocated GameServer at allocation time.
+</ResponseField>
+
+<Expandable title="Metadata Fields">
+  <ResponseField name="status.metadata.labels" type="map[string]string">
+    Labels on the allocated GameServer.
+  </ResponseField>
+
+  <ResponseField name="status.metadata.annotations" type="map[string]string">
+    Annotations on the allocated GameServer.
+  </ResponseField>
+</Expandable>
+
+### counters
+
+<ResponseField name="status.counters" type="map[string]CounterStatus">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Counter values from the allocated GameServer after allocation actions.
+</ResponseField>
+
+<Expandable title="Counter Status">
+  <ResponseField name="status.counters[key].count" type="int64">
+    Current count value.
+  </ResponseField>
+
+  <ResponseField name="status.counters[key].capacity" type="int64">
+    Current capacity value.
+  </ResponseField>
+</Expandable>
+
+### lists
+
+<ResponseField name="status.lists" type="map[string]ListStatus">
+  **Beta Feature** (CountsAndLists flag)
+  
+  List values from the allocated GameServer after allocation actions.
+</ResponseField>
+
+<Expandable title="List Status">
+  <ResponseField name="status.lists[key].capacity" type="int64">
+    Current capacity value.
+  </ResponseField>
+
+  <ResponseField name="status.lists[key].values" type="array of strings">
+    Current list values.
+  </ResponseField>
+</Expandable>
+
+## Allocation Process
+
+The allocation process follows these steps:
+
+1. **Selector Evaluation**: Iterate through `selectors` in order until a match is found
+2. **Filtering**: Apply all selector criteria (labels, state, counters, lists, players)
+3. **Sorting**: Sort matching GameServers by:
+   - Scheduling strategy (Packed or Distributed)
+   - Priorities (if specified)
+   - Default tie-breakers
+4. **Selection**: Choose the first GameServer from sorted list
+5. **State Update**: Atomically update GameServer to Allocated state
+6. **Metadata Application**: Apply labels/annotations from `spec.metadata`
+7. **Counter/List Actions**: Perform counter/list operations
+8. **Response**: Return GameServer connection details in status
+
+### Contention Handling
+
+If multiple allocations target the same GameServer simultaneously:
+- Only one succeeds (winner of the race condition)
+- Others receive `state: Contention`
+- Client should retry the allocation
+
+### Selector Fallback
+
+With multiple selectors:
+```yaml
+selectors:
+  - matchLabels:
+      version: v2  # Try v2 first (canary)
+  - matchLabels:
+      version: v1  # Fall back to v1 (stable)
+```
+
+Allocation attempts v2, falls back to v1 if no v2 GameServers available.
+
+## Use Cases
+
+### Basic Fleet Allocation
+
+Allocate any Ready GameServer from a Fleet:
+```yaml
+selectors:
+  - matchLabels:
+      agones.dev/fleet: main-fleet
+```
+
+### Canary Deployments
+
+Try new version first, fall back to stable:
+```yaml
+selectors:
+  - matchLabels:
+      version: canary
+  - matchLabels:
+      version: stable
+```
+
+### Session Management
+
+Allocate GameServer with room for specific player count:
+```yaml
+selectors:
+  - matchLabels:
+      game: shooter
+    counters:
+      players:
+        minAvailable: 4  # Need room for 4 players
+counters:
+  players:
+    action: Increment
+    amount: 4  # Reserve 4 slots
+```
+
+### Re-connection
+
+Find already allocated GameServer for reconnection:
+```yaml
+selectors:
+  - matchLabels:
+      session-id: abc123
+    gameServerState: Allocated
+```
+
+### Geographic Distribution
+
+Allocate from preferred region with fallback:
+```yaml
+selectors:
+  - matchLabels:
+      region: us-west
+  - matchLabels:
+      region: us-east
+  - matchLabels:
+      region: eu-central
+```
+
+## Notes
+
+<Note>
+  GameServerAllocation is a create-only resource. Each allocation creates a new GameServerAllocation object in the cluster that persists as a record of the allocation.
+</Note>
+
+<Warning>
+  Counter and list actions are performed **after** allocation succeeds. If actions fail, the GameServer remains allocated but actions may not be applied.
+</Warning>
+
+<Info>
+  The allocation process is atomic at the GameServer state transition level. However, metadata updates and counter/list actions happen in separate operations.
+</Info>
+
+<Warning>
+  When using `gameServerState: Allocated` for re-connection scenarios, ensure proper label/annotation selectors to avoid allocating wrong sessions.
+</Warning>
+
+<Info>
+  Multi-cluster allocation requires additional setup with agones-allocator service and AllocationEndpoint/GameServerAllocationPolicy resources. See multi-cluster documentation for details.
+</Info>

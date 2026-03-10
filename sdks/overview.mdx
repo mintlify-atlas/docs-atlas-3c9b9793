@@ -1,0 +1,243 @@
+---
+title: "Client SDKs Overview"
+description: "Choose and integrate the right Agones SDK for your game server"
+---
+
+# Client SDKs Overview
+
+Agones provides official client SDKs for multiple languages and game engines, allowing your game server to communicate with the Agones platform running on Kubernetes.
+
+## Available SDKs
+
+Agones supports the following SDKs:
+
+<CardGroup cols={2}>
+  <Card title="Go SDK" icon="golang" href="/sdks/go">
+    Reference implementation with excellent performance
+  </Card>
+  <Card title="C++ SDK" icon="c" href="/sdks/cpp">
+    Native SDK for custom game engines
+  </Card>
+  <Card title="C# SDK" icon="microsoft" href="/sdks/csharp">
+    For .NET and Unity game servers
+  </Card>
+  <Card title="Node.js SDK" icon="node-js" href="/sdks/nodejs">
+    JavaScript/TypeScript support
+  </Card>
+  <Card title="Rust SDK" icon="rust" href="/sdks/rust">
+    Type-safe async SDK with Tokio
+  </Card>
+  <Card title="Unity SDK" icon="unity" href="/sdks/unity">
+    Specialized Unity integration
+  </Card>
+  <Card title="Unreal SDK" icon="unreal-engine" href="/sdks/unreal">
+    Plugin with Blueprint support
+  </Card>
+  <Card title="REST API" icon="api" href="/sdks/rest-api">
+    Language-agnostic HTTP interface
+  </Card>
+</CardGroup>
+
+## Choosing an SDK
+
+<AccordionGroup>
+  <Accordion title="Go SDK">
+    **Best for**: Custom servers written in Go, high-performance requirements
+    
+    - Reference implementation maintained by the core team
+    - Lowest overhead and latency
+    - Full feature support including Alpha and Beta features
+  </Accordion>
+  
+  <Accordion title="C# SDK">
+    **Best for**: .NET servers, Unity game servers
+    
+    - Native async/await support
+    - NuGet package distribution
+    - Unity package available
+  </Accordion>
+  
+  <Accordion title="Node.js SDK">
+    **Best for**: JavaScript/TypeScript servers
+    
+    - npm package distribution
+    - Promise-based API
+    - Good for Node.js game servers
+  </Accordion>
+  
+  <Accordion title="Rust SDK">
+    **Best for**: Rust game servers, type-safe requirements
+    
+    - Tokio async runtime
+    - Strong type safety
+    - Excellent performance
+  </Accordion>
+  
+  <Accordion title="C++ SDK">
+    **Best for**: Custom C++ engines, Unreal Engine (without plugin)
+    
+    - Native performance
+    - CMake integration
+    - Full control over dependencies
+  </Accordion>
+  
+  <Accordion title="Unity SDK">
+    **Best for**: Unity game servers
+    
+    - Unity Package Manager integration
+    - Unity-specific helpers
+    - Editor integration
+  </Accordion>
+  
+  <Accordion title="Unreal SDK">
+    **Best for**: Unreal Engine game servers
+    
+    - Plugin architecture
+    - Blueprint support
+    - C++ and Blueprint API
+  </Accordion>
+  
+  <Accordion title="REST API">
+    **Best for**: Any language, prototyping, debugging
+    
+    - Works with any HTTP client
+    - Easy debugging with curl
+    - No additional dependencies
+  </Accordion>
+</AccordionGroup>
+
+## Common SDK Features
+
+All SDKs provide the following core functionality:
+
+### Lifecycle Management
+- `Ready()` - Mark server as ready for players
+- `Shutdown()` - Gracefully shutdown server
+- `Allocate()` - Self-allocate for session
+- `Reserve()` - Reserve for temporary duration
+
+### Health Checking
+- `Health()` - Send periodic health pings
+
+### Metadata Management
+- `SetLabel()` - Set custom labels
+- `SetAnnotation()` - Set custom annotations
+
+### State Monitoring
+- `GetGameServer()` - Get current state
+- `WatchGameServer()` - Watch for changes
+
+### Advanced Features (Alpha/Beta)
+- **Player Tracking** (Alpha) - Track connected players
+- **Counters** (Beta) - Manage integer counters
+- **Lists** (Beta) - Manage string lists
+
+## SDK Architecture
+
+All Agones SDKs communicate with the SDK Server sidecar container using gRPC:
+
+```mermaid
+graph LR
+    A[Game Server Container] -->|gRPC| B[SDK Server Sidecar]
+    B -->|Kubernetes API| C[Agones Controller]
+    C -->|Updates| D[GameServer CRD]
+```
+
+<Note>
+  The SDK Server sidecar is automatically injected into your GameServer Pod when you create a GameServer resource.
+</Note>
+
+## Getting Started
+
+<Steps>
+  <Step title="Choose your SDK">
+    Select the SDK that matches your game server language or engine
+  </Step>
+  
+  <Step title="Install the SDK">
+    Add the SDK dependency to your project (see individual SDK pages for instructions)
+  </Step>
+  
+  <Step title="Initialize the SDK">
+    Create an SDK instance at server startup
+    
+    ```go Go Example
+    sdk, err := sdk.NewSDK()
+    if err != nil {
+        log.Fatal(err)
+    }
+    ```
+  </Step>
+  
+  <Step title="Call Ready()">
+    Mark your server ready after initialization
+    
+    ```go
+    err = sdk.Ready()
+    ```
+  </Step>
+  
+  <Step title="Send Health Pings">
+    Start sending periodic health checks
+    
+    ```go
+    go func() {
+        tick := time.Tick(2 * time.Second)
+        for range tick {
+            err := sdk.Health()
+            if err != nil {
+                log.Fatal(err)
+            }
+        }
+    }()
+    ```
+  </Step>
+  
+  <Step title="Shutdown Gracefully">
+    Call Shutdown() before exiting
+    
+    ```go
+    defer sdk.Shutdown()
+    ```
+  </Step>
+</Steps>
+
+## SDK Connection Configuration
+
+The SDK connects to the sidecar using environment variables automatically set by Agones:
+
+- `AGONES_SDK_GRPC_HOST` - SDK server hostname (default: `localhost`)
+- `AGONES_SDK_GRPC_PORT` - SDK server port (default: `9357`)
+
+<Note>
+  You typically don't need to set these variables manually. They're automatically configured by Agones.
+</Note>
+
+## Feature Stability
+
+Agones SDKs follow a stability model:
+
+- **Stable** - Production-ready, fully supported
+- **Beta** - Feature complete, may have minor changes
+- **Alpha** - Experimental, may change significantly
+
+<Warning>
+  Alpha and Beta features require the corresponding feature gate to be enabled in your Agones installation.
+</Warning>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Integration Guide" icon="plug" href="/integration/overview">
+    Learn how to integrate Agones into your game server
+  </Card>
+  <Card title="Lifecycle Management" icon="rotate" href="/integration/lifecycle">
+    Understand the game server lifecycle
+  </Card>
+  <Card title="SDK API Reference" icon="code" href="/api/sdk-overview">
+    Explore the complete SDK API
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Deploy your first game server
+  </Card>
+</CardGroup>

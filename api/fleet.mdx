@@ -1,0 +1,337 @@
+---
+title: Fleet
+description: Complete API reference for the Fleet custom resource
+---
+
+A `Fleet` is a set of warm GameServers that are available to be allocated from. Fleets manage the creation and scaling of GameServer resources, similar to how Kubernetes Deployments manage ReplicaSets.
+
+## API Version
+
+`agones.dev/v1`
+
+## Kind
+
+`Fleet`
+
+## Resource Structure
+
+<CodeGroup>
+```yaml Fleet Example
+apiVersion: agones.dev/v1
+kind: Fleet
+metadata:
+  name: fleet-example
+spec:
+  replicas: 2
+  scheduling: Packed
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 25%
+  allocationOverflow:
+    labels:
+      mykey: myvalue
+    annotations:
+      otherkey: setthisvalue
+  priorities:
+    - type: Counter
+      key: rooms
+      order: Ascending
+    - type: List
+      key: players
+      order: Ascending
+  template:
+    metadata:
+      labels:
+        foo: bar
+    spec:
+      ports:
+        - name: default
+          portPolicy: Dynamic
+          containerPort: 26000
+      health:
+        initialDelaySeconds: 30
+        periodSeconds: 60
+      sdkServer:
+        logLevel: Info
+      counters:
+        rooms:
+          count: 0
+          capacity: 10
+      lists:
+        players:
+          capacity: 100
+      template:
+        spec:
+          containers:
+            - name: simple-game-server
+              image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.41
+```
+</CodeGroup>
+
+## Spec Fields
+
+The `spec` field defines the desired configuration for the Fleet.
+
+### replicas
+
+<ParamField path="spec.replicas" type="int32" default="0">
+  Number of GameServers to keep Ready or Allocated in this Fleet. This is the desired replica count.
+</ParamField>
+
+### scheduling
+
+<ParamField path="spec.scheduling" type="string" default="Packed">
+  Defines how GameServers are organized across the cluster:
+  
+  - `Packed` - Aimed at dynamic Kubernetes clusters (cloud providers), bin packs resources onto nodes for efficient resource usage
+  - `Distributed` - Aimed at static Kubernetes clusters, distributes resources evenly across the entire cluster
+</ParamField>
+
+### strategy
+
+<ParamField path="spec.strategy" type="object">
+  Deployment strategy for managing GameServer updates. Similar to Kubernetes Deployment strategies.
+</ParamField>
+
+<Expandable title="Strategy Configuration">
+  <ParamField path="spec.strategy.type" type="string" default="RollingUpdate">
+    Type of deployment strategy. Options:
+    
+    - `RollingUpdate` - Incrementally update GameServers
+    - `Recreate` - Terminate all non-allocated GameServers and create new ones
+  </ParamField>
+
+  <ParamField path="spec.strategy.rollingUpdate" type="object">
+    Configuration for RollingUpdate strategy. Only applies when `type: RollingUpdate`.
+  </ParamField>
+
+  <ParamField path="spec.strategy.rollingUpdate.maxSurge" type="int or string" default="25%">
+    Maximum number of GameServers to create above the desired replica count during update. Can be an absolute number (e.g., `5`) or percentage (e.g., `25%`). Must be between 1% and 99% for percentages, or at least 1 for absolute values.
+  </ParamField>
+
+  <ParamField path="spec.strategy.rollingUpdate.maxUnavailable" type="int or string" default="25%">
+    Maximum number of GameServers that can be unavailable during update. Can be an absolute number (e.g., `5`) or percentage (e.g., `25%`). Must be between 1% and 99% for percentages, or at least 1 for absolute values.
+  </ParamField>
+</Expandable>
+
+### allocationOverflow
+
+<ParamField path="spec.allocationOverflow" type="object">
+  Labels and/or annotations to apply to GameServers when the number of Allocated GameServers exceeds the desired replicas in the underlying GameServerSet. This is useful for managing overflow capacity.
+</ParamField>
+
+<Expandable title="Allocation Overflow Configuration">
+  <ParamField path="spec.allocationOverflow.labels" type="map[string]string">
+    Labels to be applied to overflow GameServers. Set a label to empty string (`""`) to remove it.
+  </ParamField>
+
+  <ParamField path="spec.allocationOverflow.annotations" type="map[string]string">
+    Annotations to be applied to overflow GameServers.
+  </ParamField>
+</Expandable>
+
+### priorities
+
+<ParamField path="spec.priorities" type="array">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Configuration that alters scale down logic based on available capacity order. Priority sorting is in descending importance (position 0 is checked first).
+  
+  - For `Packed` strategy: Priority list is the tie-breaker within nodes for optimal infrastructure usage
+  - For `Distributed` strategy: Entire Fleet is sorted by this priority list to determine GameServer deletion order
+</ParamField>
+
+<Expandable title="Priority Configuration">
+  Each priority entry contains:
+  
+  <ParamField path="spec.priorities[].type" type="string" required>
+    Type of priority. Options: `Counter`, `List`
+  </ParamField>
+
+  <ParamField path="spec.priorities[].key" type="string" required>
+    Name of the Counter or List. Has no impact if the Counter/List is not found on the GameServer.
+  </ParamField>
+
+  <ParamField path="spec.priorities[].order" type="string" default="Ascending">
+    Sort order for available capacity:
+    
+    - `Ascending` - Smaller available capacity is preferred (scaled down first)
+    - `Descending` - Larger available capacity is preferred (scaled down first)
+  </ParamField>
+</Expandable>
+
+### template
+
+<ParamField path="spec.template" type="object" required>
+  GameServer template to apply for this Fleet. This template defines the specification for each GameServer created by the Fleet.
+</ParamField>
+
+<Expandable title="Template Structure">
+  The template contains a `GameServerTemplateSpec` with:
+  
+  <ParamField path="spec.template.metadata" type="object">
+    Metadata for the GameServer including labels and annotations.
+  </ParamField>
+
+  <ParamField path="spec.template.spec" type="object" required>
+    Complete GameServer specification. See [GameServer](/api/gameserver) for full field reference.
+  </ParamField>
+</Expandable>
+
+## Status Fields
+
+The `status` field reflects the current state of the Fleet.
+
+### replicas
+
+<ResponseField name="status.replicas" type="int32">
+  Total number of current GameServer replicas managed by this Fleet.
+</ResponseField>
+
+### readyReplicas
+
+<ResponseField name="status.readyReplicas" type="int32">
+  Number of GameServer replicas in the Ready state.
+</ResponseField>
+
+### reservedReplicas
+
+<ResponseField name="status.reservedReplicas" type="int32">
+  Total number of Reserved GameServer replicas. Reserved instances won't be deleted on scale down but won't cause an autoscaler to scale up.
+</ResponseField>
+
+### allocatedReplicas
+
+<ResponseField name="status.allocatedReplicas" type="int32">
+  Number of Allocated GameServer replicas.
+</ResponseField>
+
+### players
+
+<ResponseField name="status.players" type="object">
+  **Alpha Feature** (PlayerTracking flag)
+  
+  Current total player capacity and count aggregated across all GameServers in this Fleet.
+</ResponseField>
+
+<Expandable title="Aggregated Player Status">
+  <ResponseField name="status.players.count" type="int64">
+    Total player count across the Fleet.
+  </ResponseField>
+
+  <ResponseField name="status.players.capacity" type="int64">
+    Total player capacity across the Fleet.
+  </ResponseField>
+</Expandable>
+
+### counters
+
+<ResponseField name="status.counters" type="map[string]AggregatedCounterStatus">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Aggregated counter capacity and count across all GameServers in this Fleet.
+</ResponseField>
+
+<Expandable title="Aggregated Counter Status">
+  <ResponseField name="status.counters[key].allocatedCount" type="int64">
+    Total count from allocated GameServers.
+  </ResponseField>
+
+  <ResponseField name="status.counters[key].allocatedCapacity" type="int64">
+    Total capacity from allocated GameServers.
+  </ResponseField>
+
+  <ResponseField name="status.counters[key].count" type="int64">
+    Total count across all GameServers.
+  </ResponseField>
+
+  <ResponseField name="status.counters[key].capacity" type="int64">
+    Total capacity across all GameServers.
+  </ResponseField>
+</Expandable>
+
+### lists
+
+<ResponseField name="status.lists" type="map[string]AggregatedListStatus">
+  **Beta Feature** (CountsAndLists flag)
+  
+  Aggregated list capacity and values across all GameServers in this Fleet.
+</ResponseField>
+
+<Expandable title="Aggregated List Status">
+  <ResponseField name="status.lists[key].allocatedCount" type="int64">
+    Total value count from allocated GameServers.
+  </ResponseField>
+
+  <ResponseField name="status.lists[key].allocatedCapacity" type="int64">
+    Total capacity from allocated GameServers.
+  </ResponseField>
+
+  <ResponseField name="status.lists[key].count" type="int64">
+    Total value count across all GameServers.
+  </ResponseField>
+
+  <ResponseField name="status.lists[key].capacity" type="int64">
+    Total capacity across all GameServers.
+  </ResponseField>
+</Expandable>
+
+## Relationship to GameServerSets
+
+Fleets create and manage GameServerSets, which in turn create and manage individual GameServers. This hierarchy is similar to:
+
+- **Kubernetes**: Deployment → ReplicaSet → Pod
+- **Agones**: Fleet → GameServerSet → GameServer
+
+Each Fleet creates one or more GameServerSets based on:
+- Initial creation (creates one GameServerSet)
+- Rolling updates (temporarily creates a second GameServerSet during transition)
+- Strategy changes
+
+The Fleet controller ensures that the desired number of GameServers across all GameServerSets matches the `spec.replicas` value.
+
+## Scaling Behavior
+
+### Scale Up
+
+When increasing replicas:
+1. Fleet increases the replica count on the active GameServerSet
+2. GameServerSet creates new GameServers
+3. GameServers transition through states until Ready
+4. Status counters update to reflect new totals
+
+### Scale Down
+
+When decreasing replicas:
+1. Fleet identifies GameServers to remove based on:
+   - Priority configuration (if specified)
+   - Scheduling strategy (Packed vs Distributed)
+   - Current state (Ready servers removed before Reserved)
+2. Selected GameServers are deleted
+3. Allocated GameServers are never scaled down
+4. Reserved GameServers are preserved but don't trigger scale up
+
+### Rolling Updates
+
+During template updates with `RollingUpdate` strategy:
+1. New GameServerSet is created with updated template
+2. Fleet scales up new GameServerSet by `maxSurge`
+3. Fleet scales down old GameServerSet by `maxUnavailable`
+4. Process repeats until all GameServers use new template
+5. Old GameServerSet remains with 0 replicas (not deleted)
+
+## Notes
+
+<Note>
+  Fleet names are used as labels on GameServerSets and GameServers, so they must not exceed 63 characters (Kubernetes label value maximum).
+</Note>
+
+<Info>
+  The Fleet status is defined as a subresource, meaning status updates don't trigger a new resource version for the main Fleet object.
+</Info>
+
+<Warning>
+  Changing the Fleet template triggers a rolling update. Allocated GameServers are not affected and will continue running with the old specification until they are deallocated and deleted.
+</Warning>

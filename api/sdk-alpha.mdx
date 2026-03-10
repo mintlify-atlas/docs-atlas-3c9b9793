@@ -1,0 +1,769 @@
+---
+title: 'SDK Alpha - Player Tracking'
+description: 'Alpha stage SDK methods for tracking connected players'
+---
+
+<Warning>
+  Alpha features require the `PlayerTracking` feature gate to be enabled in your Agones installation. These APIs may change in future releases.
+</Warning>
+
+## Overview
+
+The Alpha SDK provides player tracking capabilities, allowing game servers to manage connected players through the Agones API. The SDK maintains player counts and IDs, syncing them to the GameServer status resource.
+
+**Package**: `agones.dev.sdk.alpha`
+
+## Key Features
+
+- **Automatic Capacity Tracking**: Maintain player count and capacity automatically
+- **Player ID Management**: Track individual player connections by ID
+- **Batched Updates**: Player updates are batched for efficiency (1-second intervals)
+- **Capacity Enforcement**: Prevents exceeding configured player capacity
+- **SDK-Managed State**: SDK maintains accurate state even before Kubernetes updates
+
+## Important Considerations
+
+<Warning>
+  Do not use Alpha SDK player tracking methods if you're manually managing `GameServer.Status.Players.IDs` and `GameServer.Status.Players.Count` through the Kubernetes API. This will cause indeterminate results.
+</Warning>
+
+### Update Batching
+
+Player tracking updates are batched to reduce Kubernetes API load:
+
+- Updates are sent approximately 1 second after the first change
+- Multiple changes within the 1-second window are combined
+- The SDK maintains accurate state immediately, even before the batch update
+- Use SDK methods (not Kubernetes API) to query current state for accuracy
+
+## PlayerConnect
+
+Increases the player count by one and adds the player ID to the connected players list.
+
+```protobuf
+rpc PlayerConnect (PlayerID) returns (Bool);
+```
+
+### Behavior
+
+- Increments `GameServer.Status.Players.Count` by 1
+- Appends the player ID to `GameServer.Status.Players.IDs`
+- Updates are batched and sent ~1 second later
+- Returns `true` if the player ID was added successfully
+- Returns `false` if the player ID already exists
+- Returns an error if capacity is reached
+
+### Request
+
+<ParamField path="playerID" type="string" required>
+  The unique identifier for the player connecting to the game server.
+</ParamField>
+
+### Response
+
+<ResponseField name="bool" type="bool">
+  - `true`: Player ID was added successfully
+  - `false`: Player ID already exists in the connected players list
+  - Error: Player capacity has been reached
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+import (
+    "log"
+    alphaSdk "agones.dev/agones/sdks/go/alpha"
+)
+
+func onPlayerJoin(alpha *alphaSdk.Alpha, playerID string) error {
+    connected, err := alpha.PlayerConnect(playerID)
+    if err != nil {
+        return fmt.Errorf("could not connect player: %v", err)
+    }
+    
+    if connected {
+        log.Printf("Player %s connected successfully", playerID)
+    } else {
+        log.Printf("Player %s was already connected", playerID)
+    }
+    
+    return nil
+}
+
+// Usage
+if err := onPlayerJoin(alpha, "player-12345"); err != nil {
+    if strings.Contains(err.Error(), "capacity") {
+        log.Println("Server is full")
+        // Reject connection
+    }
+}
+```
+
+```csharp C#
+using Agones.Alpha;
+
+async Task<bool> OnPlayerJoin(AgonesAlphaSDK alpha, string playerId) 
+{
+    try 
+    {
+        var connected = await alpha.PlayerConnect(playerId);
+        
+        if (connected) 
+        {
+            Console.WriteLine($"Player {playerId} connected successfully");
+        } 
+        else 
+        {
+            Console.WriteLine($"Player {playerId} was already connected");
+        }
+        
+        return connected;
+    } 
+    catch (Exception ex) 
+    {
+        if (ex.Message.Contains("capacity")) 
+        {
+            Console.WriteLine("Server is full");
+            // Reject connection
+        }
+        throw;
+    }
+}
+```
+
+```javascript Node.js
+const { AgonesAlphaSDK } = require('@google-cloud/agones-sdk');
+
+async function onPlayerJoin(alpha, playerId) {
+  try {
+    const connected = await alpha.playerConnect(playerId);
+    
+    if (connected) {
+      console.log(`Player ${playerId} connected successfully`);
+    } else {
+      console.log(`Player ${playerId} was already connected`);
+    }
+    
+    return connected;
+  } catch (err) {
+    if (err.message.includes('capacity')) {
+      console.log('Server is full');
+      // Reject connection
+    }
+    throw err;
+  }
+}
+```
+</CodeGroup>
+
+## PlayerDisconnect
+
+Decreases the player count by one and removes the player ID from the connected players list.
+
+```protobuf
+rpc PlayerDisconnect (PlayerID) returns (Bool);
+```
+
+### Behavior
+
+- Decrements `GameServer.Status.Players.Count` by 1
+- Removes the player ID from `GameServer.Status.Players.IDs`
+- Updates are batched and sent ~1 second later
+- Returns `true` if the player ID was removed successfully
+- Returns `false` if the player ID was not in the list
+
+### Request
+
+<ParamField path="playerID" type="string" required>
+  The unique identifier for the player disconnecting from the game server.
+</ParamField>
+
+### Response
+
+<ResponseField name="bool" type="bool">
+  - `true`: Player ID was removed successfully
+  - `false`: Player ID was not in the connected players list
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+func onPlayerLeave(alpha *alphaSdk.Alpha, playerID string) {
+    disconnected, err := alpha.PlayerDisconnect(playerID)
+    if err != nil {
+        log.Printf("Error disconnecting player: %v", err)
+        return
+    }
+    
+    if disconnected {
+        log.Printf("Player %s disconnected successfully", playerID)
+    } else {
+        log.Printf("Player %s was not connected", playerID)
+    }
+}
+```
+
+```csharp C#
+async Task OnPlayerLeave(AgonesAlphaSDK alpha, string playerId) 
+{
+    var disconnected = await alpha.PlayerDisconnect(playerId);
+    
+    if (disconnected) 
+    {
+        Console.WriteLine($"Player {playerId} disconnected successfully");
+    } 
+    else 
+    {
+        Console.WriteLine($"Player {playerId} was not connected");
+    }
+}
+```
+
+```javascript Node.js
+async function onPlayerLeave(alpha, playerId) {
+  const disconnected = await alpha.playerDisconnect(playerId);
+  
+  if (disconnected) {
+    console.log(`Player ${playerId} disconnected successfully`);
+  } else {
+    console.log(`Player ${playerId} was not connected`);
+  }
+}
+```
+</CodeGroup>
+
+## SetPlayerCapacity
+
+Updates the maximum player capacity for the game server.
+
+```protobuf
+rpc SetPlayerCapacity (Count) returns (Empty);
+```
+
+### Behavior
+
+- Updates `GameServer.Status.Players.Capacity` to the specified value
+- Can increase or decrease capacity dynamically
+- Cannot set capacity below current player count
+
+### Request
+
+<ParamField path="count" type="int64" required>
+  The new player capacity. Must be a non-negative integer and greater than or equal to the current player count.
+</ParamField>
+
+### Response
+
+<ResponseField name="-" type="Empty">
+  Returns empty on success.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+// Increase capacity for a large match
+func setLargeMatchCapacity(alpha *alphaSdk.Alpha) error {
+    count := &alpha.Count{Count: 64}
+    if err := alpha.SetPlayerCapacity(count); err != nil {
+        return fmt.Errorf("could not set capacity: %v", err)
+    }
+    log.Println("Set player capacity to 64")
+    return nil
+}
+
+// Reduce capacity for a small match
+func setSmallMatchCapacity(alpha *alphaSdk.Alpha) error {
+    count := &alpha.Count{Count: 8}
+    if err := alpha.SetPlayerCapacity(count); err != nil {
+        return fmt.Errorf("could not set capacity: %v", err)
+    }
+    log.Println("Set player capacity to 8")
+    return nil
+}
+```
+
+```csharp C#
+// Increase capacity for a large match
+async Task SetLargeMatchCapacity(AgonesAlphaSDK alpha) 
+{
+    await alpha.SetPlayerCapacity(64);
+    Console.WriteLine("Set player capacity to 64");
+}
+
+// Reduce capacity for a small match
+async Task SetSmallMatchCapacity(AgonesAlphaSDK alpha) 
+{
+    await alpha.SetPlayerCapacity(8);
+    Console.WriteLine("Set player capacity to 8");
+}
+```
+</CodeGroup>
+
+## GetPlayerCapacity
+
+Retrieves the current player capacity. This is always accurate from the SDK's perspective, even before Kubernetes updates.
+
+```protobuf
+rpc GetPlayerCapacity (Empty) returns (Count);
+```
+
+### Behavior
+
+- Returns the current capacity maintained by the SDK
+- Accurate even if the value hasn't been written to Kubernetes yet
+- For manually-set capacity via Kubernetes API, use `SDK.GameServer()` instead
+
+### Request
+
+<ParamField path="-" type="Empty">
+  No parameters required.
+</ParamField>
+
+### Response
+
+<ResponseField name="count" type="int64">
+  The current player capacity.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+func checkCapacity(alpha *alphaSdk.Alpha) (int64, error) {
+    capacity, err := alpha.GetPlayerCapacity()
+    if err != nil {
+        return 0, err
+    }
+    
+    log.Printf("Current capacity: %d", capacity.Count)
+    return capacity.Count, nil
+}
+```
+
+```csharp C#
+async Task<long> CheckCapacity(AgonesAlphaSDK alpha) 
+{
+    var capacity = await alpha.GetPlayerCapacity();
+    Console.WriteLine($"Current capacity: {capacity}");
+    return capacity;
+}
+```
+</CodeGroup>
+
+## GetPlayerCount
+
+Retrieves the current player count. This is always accurate from the SDK's perspective, even before Kubernetes updates.
+
+```protobuf
+rpc GetPlayerCount (Empty) returns (Count);
+```
+
+### Behavior
+
+- Returns the current count maintained by the SDK
+- Accurate even if the value hasn't been written to Kubernetes yet
+- For manually-set counts via Kubernetes API, use `SDK.GameServer()` instead
+
+### Request
+
+<ParamField path="-" type="Empty">
+  No parameters required.
+</ParamField>
+
+### Response
+
+<ResponseField name="count" type="int64">
+  The current number of connected players.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+func logPlayerCount(alpha *alphaSdk.Alpha) error {
+    count, err := alpha.GetPlayerCount()
+    if err != nil {
+        return err
+    }
+    
+    log.Printf("Current player count: %d", count.Count)
+    return nil
+}
+
+// Check if server is full
+func isServerFull(alpha *alphaSdk.Alpha) (bool, error) {
+    count, err := alpha.GetPlayerCount()
+    if err != nil {
+        return false, err
+    }
+    
+    capacity, err := alpha.GetPlayerCapacity()
+    if err != nil {
+        return false, err
+    }
+    
+    return count.Count >= capacity.Count, nil
+}
+```
+
+```csharp C#
+async Task LogPlayerCount(AgonesAlphaSDK alpha) 
+{
+    var count = await alpha.GetPlayerCount();
+    Console.WriteLine($"Current player count: {count}");
+}
+
+// Check if server is full
+async Task<bool> IsServerFull(AgonesAlphaSDK alpha) 
+{
+    var count = await alpha.GetPlayerCount();
+    var capacity = await alpha.GetPlayerCapacity();
+    
+    return count >= capacity;
+}
+```
+</CodeGroup>
+
+## IsPlayerConnected
+
+Checks if a specific player ID is currently connected.
+
+```protobuf
+rpc IsPlayerConnected (PlayerID) returns (Bool);
+```
+
+### Behavior
+
+- Returns `true` if the player ID is in the connected players list
+- Returns `false` if the player ID is not in the list
+- Accurate even if the value hasn't been written to Kubernetes yet
+- For manually-managed player IDs via Kubernetes API, use `SDK.GameServer()` instead
+
+### Request
+
+<ParamField path="playerID" type="string" required>
+  The player ID to check.
+</ParamField>
+
+### Response
+
+<ResponseField name="bool" type="bool">
+  - `true`: Player is connected
+  - `false`: Player is not connected
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+func checkPlayerConnection(alpha *alphaSdk.Alpha, playerID string) (bool, error) {
+    result, err := alpha.IsPlayerConnected(playerID)
+    if err != nil {
+        return false, err
+    }
+    
+    if result.Bool {
+        log.Printf("Player %s is connected", playerID)
+    } else {
+        log.Printf("Player %s is not connected", playerID)
+    }
+    
+    return result.Bool, nil
+}
+
+// Prevent duplicate connections
+func connectPlayerIfNew(alpha *alphaSdk.Alpha, playerID string) error {
+    connected, err := alpha.IsPlayerConnected(playerID)
+    if err != nil {
+        return err
+    }
+    
+    if connected.Bool {
+        return fmt.Errorf("player %s is already connected", playerID)
+    }
+    
+    _, err = alpha.PlayerConnect(playerID)
+    return err
+}
+```
+
+```csharp C#
+async Task<bool> CheckPlayerConnection(AgonesAlphaSDK alpha, string playerId) 
+{
+    var connected = await alpha.IsPlayerConnected(playerId);
+    
+    if (connected) 
+    {
+        Console.WriteLine($"Player {playerId} is connected");
+    } 
+    else 
+    {
+        Console.WriteLine($"Player {playerId} is not connected");
+    }
+    
+    return connected;
+}
+
+// Prevent duplicate connections
+async Task ConnectPlayerIfNew(AgonesAlphaSDK alpha, string playerId) 
+{
+    var connected = await alpha.IsPlayerConnected(playerId);
+    
+    if (connected) 
+    {
+        throw new Exception($"Player {playerId} is already connected");
+    }
+    
+    await alpha.PlayerConnect(playerId);
+}
+```
+</CodeGroup>
+
+## GetConnectedPlayers
+
+Retrieves the list of all currently connected player IDs.
+
+```protobuf
+rpc GetConnectedPlayers(Empty) returns (PlayerIDList);
+```
+
+### Behavior
+
+- Returns all player IDs in the connected players list
+- Accurate even if the value hasn't been written to Kubernetes yet
+- For manually-managed player IDs via Kubernetes API, use `SDK.GameServer()` instead
+
+### Request
+
+<ParamField path="-" type="Empty">
+  No parameters required.
+</ParamField>
+
+### Response
+
+<ResponseField name="list" type="string[]">
+  Array of connected player IDs.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+func listConnectedPlayers(alpha *alphaSdk.Alpha) ([]string, error) {
+    players, err := alpha.GetConnectedPlayers()
+    if err != nil {
+        return nil, err
+    }
+    
+    log.Printf("Connected players: %v", players.List)
+    return players.List, nil
+}
+
+// Send message to all connected players
+func broadcastToAllPlayers(alpha *alphaSdk.Alpha, message string) error {
+    players, err := alpha.GetConnectedPlayers()
+    if err != nil {
+        return err
+    }
+    
+    for _, playerID := range players.List {
+        sendMessage(playerID, message)
+    }
+    
+    return nil
+}
+```
+
+```csharp C#
+async Task<List<string>> ListConnectedPlayers(AgonesAlphaSDK alpha) 
+{
+    var players = await alpha.GetConnectedPlayers();
+    Console.WriteLine($"Connected players: {string.Join(", ", players)}");
+    return players;
+}
+
+// Send message to all connected players
+async Task BroadcastToAllPlayers(AgonesAlphaSDK alpha, string message) 
+{
+    var players = await alpha.GetConnectedPlayers();
+    
+    foreach (var playerId in players) 
+    {
+        SendMessage(playerId, message);
+    }
+}
+```
+</CodeGroup>
+
+## Message Types
+
+### PlayerID
+
+```protobuf
+message PlayerID {
+    string playerID = 1;
+}
+```
+
+Represents a unique player identifier.
+
+### Count
+
+```protobuf
+message Count {
+    int64 count = 1;
+}
+```
+
+Represents a count value (player count or capacity).
+
+### Bool
+
+```protobuf
+message Bool {
+    bool bool = 1;
+}
+```
+
+Represents a boolean result.
+
+### PlayerIDList
+
+```protobuf
+message PlayerIDList {
+    repeated string list = 1;
+}
+```
+
+Represents a list of player IDs.
+
+## HTTP Gateway
+
+Alpha SDK methods are available via HTTP/JSON:
+
+<CodeGroup>
+```bash PlayerConnect
+curl -X POST http://localhost:9357/alpha/player/connect \
+  -H "Content-Type: application/json" \
+  -d '{"playerID": "player-12345"}'
+```
+
+```bash PlayerDisconnect
+curl -X POST http://localhost:9357/alpha/player/disconnect \
+  -H "Content-Type: application/json" \
+  -d '{"playerID": "player-12345"}'
+```
+
+```bash SetPlayerCapacity
+curl -X PUT http://localhost:9357/alpha/player/capacity \
+  -H "Content-Type: application/json" \
+  -d '{"count": 32}'
+```
+
+```bash GetPlayerCapacity
+curl http://localhost:9357/alpha/player/capacity
+```
+
+```bash GetPlayerCount
+curl http://localhost:9357/alpha/player/count
+```
+
+```bash IsPlayerConnected
+curl http://localhost:9357/alpha/player/connected/player-12345
+```
+
+```bash GetConnectedPlayers
+curl http://localhost:9357/alpha/player/connected
+```
+</CodeGroup>
+
+## Complete Integration Example
+
+<CodeGroup>
+```go Go
+package main
+
+import (
+    "context"
+    "log"
+    "time"
+    
+    "agones.dev/agones/sdks/go"
+    alphaSdk "agones.dev/agones/sdks/go/alpha"
+)
+
+type GameServer struct {
+    sdk   *sdk.SDK
+    alpha *alphaSdk.Alpha
+}
+
+func NewGameServer() (*GameServer, error) {
+    s, err := sdk.NewSDK()
+    if err != nil {
+        return nil, err
+    }
+    
+    a := alphaSdk.NewAlpha(s)
+    
+    return &GameServer{sdk: s, alpha: a}, nil
+}
+
+func (gs *GameServer) Start() error {
+    // Set player capacity
+    capacity := &alphaSdk.Count{Count: 32}
+    if err := gs.alpha.SetPlayerCapacity(capacity); err != nil {
+        return err
+    }
+    
+    // Signal ready
+    if err := gs.sdk.Ready(); err != nil {
+        return err
+    }
+    
+    log.Println("Game server ready with capacity for 32 players")
+    return nil
+}
+
+func (gs *GameServer) OnPlayerJoin(playerID string) error {
+    connected, err := gs.alpha.PlayerConnect(playerID)
+    if err != nil {
+        return err
+    }
+    
+    if !connected {
+        return fmt.Errorf("player already connected")
+    }
+    
+    count, _ := gs.alpha.GetPlayerCount()
+    log.Printf("Player %s joined. Total: %d", playerID, count.Count)
+    
+    return nil
+}
+
+func (gs *GameServer) OnPlayerLeave(playerID string) error {
+    disconnected, err := gs.alpha.PlayerDisconnect(playerID)
+    if err != nil {
+        return err
+    }
+    
+    if !disconnected {
+        return fmt.Errorf("player not connected")
+    }
+    
+    count, _ := gs.alpha.GetPlayerCount()
+    log.Printf("Player %s left. Total: %d", playerID, count.Count)
+    
+    // Shutdown if no players left
+    if count.Count == 0 {
+        log.Println("No players remaining, shutting down...")
+        time.Sleep(30 * time.Second) // Grace period
+        gs.sdk.Shutdown()
+    }
+    
+    return nil
+}
+```
+</CodeGroup>

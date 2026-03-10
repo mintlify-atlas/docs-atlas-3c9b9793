@@ -1,0 +1,688 @@
+---
+title: Game Server Lifecycle Management
+description: Understand GameServer states and use SDK methods to manage the lifecycle of your game servers
+---
+
+The Agones SDK provides methods to manage your game server's lifecycle, allowing you to signal readiness, handle allocations, and perform graceful shutdowns. Understanding these lifecycle methods is crucial for proper integration with Agones.
+
+## GameServer States
+
+A GameServer progresses through several states during its lifetime:
+
+<Steps>
+  <Step title="Scheduled">
+    The GameServer pod has been scheduled to a node but is not yet running. This is a brief transitional state.
+  </Step>
+  
+  <Step title="RequestReady">
+    The GameServer pod is running and waiting for your game server to call `Ready()`. This is where initialization happens.
+  </Step>
+  
+  <Step title="Ready">
+    Your game server called `Ready()` and is available for allocation. The server will remain in this state until allocated or deleted.
+  </Step>
+  
+  <Step title="Reserved" icon="lock">
+    The server is temporarily reserved via `Reserve()` and cannot be allocated. It will return to Ready after the reservation expires.
+  </Step>
+  
+  <Step title="Allocated" icon="check">
+    The server has been allocated to a game session via GameServerAllocation. This is where players connect and play.
+  </Step>
+  
+  <Step title="Shutdown" icon="power-off">
+    Your game server called `Shutdown()` or the pod is being terminated. The server will be deleted shortly.
+  </Step>
+  
+  <Step title="Unhealthy" icon="heart-crack">
+    Health checks failed repeatedly. Agones will delete the server and create a replacement.
+  </Step>
+</Steps>
+
+<Frame>
+  <img src="/images/gameserver-lifecycle.png" alt="GameServer Lifecycle Diagram" />
+</Frame>
+
+## Core Lifecycle Methods
+
+### Ready() 
+
+Marks your game server as ready to accept player connections. This transitions the state from `RequestReady` to `Ready`.
+
+<Note>
+  **When to call Ready()**: After your server has finished initialization, loaded maps/assets, and is ready to accept player connections.
+</Note>
+
+<CodeGroup>
+```go Go
+func main() {
+    s, err := sdk.NewSDK()
+    if err != nil {
+        log.Fatalf("Could not connect to sdk: %v", err)
+    }
+    
+    // Initialize your game server
+    log.Print("Starting game server initialization...")
+    initializeGameLogic()
+    loadMaps()
+    startNetworkListener()
+    
+    // Mark as ready after initialization
+    log.Print("Marking server as ready")
+    err = s.Ready()
+    if err != nil {
+        log.Fatalf("Could not send ready message: %v", err)
+    }
+    
+    log.Print("Server is now ready for allocation")
+}
+```
+
+```javascript Node.js
+const AgonesSDK = require('@google-cloud/agones-sdk');
+
+async function main() {
+    const sdk = new AgonesSDK();
+    await sdk.connect();
+    
+    // Initialize your game server
+    console.log('Starting game server initialization...');
+    await initializeGameLogic();
+    await loadMaps();
+    await startNetworkListener();
+    
+    // Mark as ready after initialization
+    console.log('Marking server as ready');
+    await sdk.ready();
+    
+    console.log('Server is now ready for allocation');
+}
+```
+
+```csharp C#
+using Agones;
+using System.Threading.Tasks;
+
+public class GameServer
+{
+    public async Task StartAsync()
+    {
+        var sdk = new AgonesSDK();
+        
+        // Initialize your game server
+        Console.WriteLine("Starting game server initialization...");
+        await InitializeGameLogic();
+        await LoadMaps();
+        await StartNetworkListener();
+        
+        // Mark as ready after initialization
+        Console.WriteLine("Marking server as ready");
+        var status = await sdk.ReadyAsync();
+        
+        if (status.StatusCode == Grpc.Core.StatusCode.OK)
+        {
+            Console.WriteLine("Server is now ready for allocation");
+        }
+    }
+}
+```
+
+```rust Rust
+use agones::Sdk;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let sdk = Sdk::new(None, None).await?;
+    
+    // Initialize your game server
+    println!("Starting game server initialization...");
+    initialize_game_logic().await?;
+    load_maps().await?;
+    start_network_listener().await?;
+    
+    // Mark as ready after initialization
+    println!("Marking server as ready");
+    sdk.ready().await?;
+    
+    println!("Server is now ready for allocation");
+    Ok(())
+}
+```
+</CodeGroup>
+
+<Warning>
+  If `Ready()` is not called within the health check grace period (default: 5 seconds + initial delay), the GameServer will be marked as `Unhealthy` and deleted.
+</Warning>
+
+### Shutdown() 
+
+Signals that your game server is shutting down gracefully. This transitions the state to `Shutdown` and marks the server for deletion.
+
+<Note>
+  **When to call Shutdown()**: When a game session ends, when handling SIGTERM, or when you want to terminate the server gracefully.
+</Note>
+
+<CodeGroup>
+```go Go
+func handleGameEnd(s *sdk.SDK) {
+    log.Print("Game session ended, shutting down")
+    
+    // Clean up resources
+    disconnectAllPlayers()
+    saveGameState()
+    closeConnections()
+    
+    // Signal shutdown to Agones
+    err := s.Shutdown()
+    if err != nil {
+        log.Printf("Could not shutdown: %v", err)
+    }
+    
+    // Kubernetes will terminate the pod shortly
+    // You can perform final cleanup here
+    time.Sleep(5 * time.Second)
+    os.Exit(0)
+}
+
+// Handle SIGTERM for graceful shutdown
+func main() {
+    s, _ := sdk.NewSDK()
+    
+    sigChan := make(chan os.Signal, 1)
+    signal.Notify(sigChan, syscall.SIGTERM)
+    
+    go func() {
+        <-sigChan
+        log.Print("Received SIGTERM, shutting down")
+        s.Shutdown()
+        os.Exit(0)
+    }()
+    
+    // Your game logic...
+}
+```
+
+```javascript Node.js
+async function handleGameEnd(sdk) {
+    console.log('Game session ended, shutting down');
+    
+    // Clean up resources
+    await disconnectAllPlayers();
+    await saveGameState();
+    await closeConnections();
+    
+    // Signal shutdown to Agones
+    await sdk.shutdown();
+    sdk.close();
+    
+    // Kubernetes will terminate the pod shortly
+    setTimeout(() => process.exit(0), 5000);
+}
+
+// Handle SIGTERM for graceful shutdown
+process.on('SIGTERM', async () => {
+    console.log('Received SIGTERM, shutting down');
+    await sdk.shutdown();
+    sdk.close();
+    process.exit(0);
+});
+```
+
+```csharp C#
+public async Task HandleGameEndAsync(AgonesSDK sdk)
+{
+    Console.WriteLine("Game session ended, shutting down");
+    
+    // Clean up resources
+    await DisconnectAllPlayers();
+    await SaveGameState();
+    await CloseConnections();
+    
+    // Signal shutdown to Agones
+    await sdk.ShutDownAsync();
+    sdk.Dispose();
+    
+    // Kubernetes will terminate the pod shortly
+    await Task.Delay(5000);
+    Environment.Exit(0);
+}
+```
+
+```rust Rust
+async fn handle_game_end(sdk: &Sdk) -> Result<(), Box<dyn std::error::Error>> {
+    println!("Game session ended, shutting down");
+    
+    // Clean up resources
+    disconnect_all_players().await?;
+    save_game_state().await?;
+    close_connections().await?;
+    
+    // Signal shutdown to Agones
+    sdk.shutdown().await?;
+    
+    // Kubernetes will terminate the pod shortly
+    tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+    std::process::exit(0);
+}
+```
+</CodeGroup>
+
+<Tip>
+  Configure `spec.template.spec.terminationGracePeriodSeconds` in your GameServer manifest to allow enough time for graceful shutdown (default: 30 seconds).
+</Tip>
+
+### Allocate() 
+
+Marks the GameServer as `Allocated` without going through GameServerAllocation. This is useful for self-allocation scenarios.
+
+<CodeGroup>
+```go Go
+func selfAllocate(s *sdk.SDK) {
+    log.Print("Self-allocating server")
+    
+    err := s.Allocate()
+    if err != nil {
+        log.Printf("Could not allocate: %v", err)
+        return
+    }
+    
+    log.Print("Server is now allocated")
+    // Start accepting player connections
+}
+```
+
+```javascript Node.js
+async function selfAllocate(sdk) {
+    console.log('Self-allocating server');
+    
+    await sdk.allocate();
+    
+    console.log('Server is now allocated');
+    // Start accepting player connections
+}
+```
+
+```csharp C#
+public async Task SelfAllocateAsync(AgonesSDK sdk)
+{
+    Console.WriteLine("Self-allocating server");
+    
+    var status = await sdk.AllocateAsync();
+    
+    if (status.StatusCode == Grpc.Core.StatusCode.OK)
+    {
+        Console.WriteLine("Server is now allocated");
+        // Start accepting player connections
+    }
+}
+```
+</CodeGroup>
+
+<Note>
+  Most deployments use GameServerAllocation instead of self-allocation. Use `Allocate()` only when implementing custom allocation logic.
+</Note>
+
+### Reserve() 
+
+Marks the GameServer as `Reserved` for a specified duration. Reserved servers cannot be allocated but will return to `Ready` after the duration expires.
+
+<CodeGroup>
+```go Go
+func reserveServer(s *sdk.SDK) {
+    // Reserve for 60 seconds
+    duration := 60 * time.Second
+    
+    log.Printf("Reserving server for %v", duration)
+    err := s.Reserve(duration)
+    if err != nil {
+        log.Printf("Could not reserve: %v", err)
+        return
+    }
+    
+    log.Print("Server is now reserved")
+    // Perform pre-allocation setup
+    // Server will return to Ready automatically after 60 seconds
+}
+```
+
+```javascript Node.js
+async function reserveServer(sdk) {
+    // Reserve for 60 seconds
+    console.log('Reserving server for 60 seconds');
+    await sdk.reserve(60);
+    
+    console.log('Server is now reserved');
+    // Perform pre-allocation setup
+    // Server will return to Ready automatically after 60 seconds
+}
+```
+
+```csharp C#
+public async Task ReserveServerAsync(AgonesSDK sdk)
+{
+    // Reserve for 60 seconds
+    Console.WriteLine("Reserving server for 60 seconds");
+    await sdk.ReserveAsync(60);
+    
+    Console.WriteLine("Server is now reserved");
+    // Perform pre-allocation setup
+    // Server will return to Ready automatically after 60 seconds
+}
+```
+</CodeGroup>
+
+<Tip>
+  Use `Reserve()` when you need to prevent allocation while preparing the server or when implementing custom matchmaking logic.
+</Tip>
+
+## Advanced Lifecycle Patterns
+
+### Server Reuse Pattern
+
+Return servers to the Ready state after game sessions end to reuse them for multiple matches:
+
+<CodeGroup>
+```go Go
+func serverReusePattern(s *sdk.SDK) {
+    // Watch for allocation
+    s.WatchGameServer(func(gs *sdk.GameServer) {
+        if gs.Status.State == "Allocated" {
+            log.Print("Server allocated, starting game session")
+            
+            // Run game session asynchronously
+            go func() {
+                runGameSession()
+                
+                // Return to Ready after session ends
+                log.Print("Session ended, returning to Ready")
+                err := s.Ready()
+                if err != nil {
+                    log.Printf("Could not return to ready: %v", err)
+                    s.Shutdown()
+                }
+            }()
+        }
+    })
+}
+```
+
+```javascript Node.js
+function serverReusePattern(sdk) {
+    // Watch for allocation
+    sdk.watchGameServer(
+        async (gs) => {
+            if (gs.status.state === 'Allocated') {
+                console.log('Server allocated, starting game session');
+                
+                // Run game session
+                await runGameSession();
+                
+                // Return to Ready after session ends
+                console.log('Session ended, returning to Ready');
+                try {
+                    await sdk.ready();
+                } catch (err) {
+                    console.error('Could not return to ready:', err);
+                    await sdk.shutdown();
+                }
+            }
+        },
+        (err) => console.error('Watch error:', err)
+    );
+}
+```
+</CodeGroup>
+
+<Note>
+  See the [Server Reuse Pattern](/guides/server-reuse) guide for best practices and complete examples.
+</Note>
+
+### Delayed Shutdown Pattern
+
+Automatically shut down after N allocations or after a timeout:
+
+<CodeGroup>
+```go Go
+func delayedShutdown(s *sdk.SDK, maxAllocations int, shutdownDelay time.Duration) {
+    allocationCount := 0
+    var lastAllocation time.Time
+    
+    s.WatchGameServer(func(gs *sdk.GameServer) {
+        currentAllocation := gs.ObjectMeta.Annotations["agones.dev/last-allocated"]
+        
+        if currentAllocation != "" && currentAllocation != lastAllocation {
+            allocationCount++
+            log.Printf("Allocation #%d", allocationCount)
+            
+            if allocationCount >= maxAllocations {
+                log.Printf("Max allocations reached, shutting down in %v", shutdownDelay)
+                time.AfterFunc(shutdownDelay, func() {
+                    s.Shutdown()
+                })
+            }
+        }
+    })
+}
+```
+</CodeGroup>
+
+### Graceful Degradation Pattern
+
+Return to Ready state on errors, or Shutdown if critical:
+
+<CodeGroup>
+```go Go
+func handleGameError(s *sdk.SDK, err error, critical bool) {
+    log.Printf("Game error occurred: %v", err)
+    
+    if critical {
+        log.Print("Critical error, shutting down")
+        s.Shutdown()
+    } else {
+        log.Print("Non-critical error, returning to Ready")
+        cleanupSession()
+        s.Ready()
+    }
+}
+```
+</CodeGroup>
+
+## Monitoring State Changes
+
+### WatchGameServer()
+
+Receive real-time updates when your GameServer configuration changes:
+
+<CodeGroup>
+```go Go
+func watchExample(s *sdk.SDK) {
+    err := s.WatchGameServer(func(gs *sdk.GameServer) {
+        log.Printf("GameServer Update:")
+        log.Printf("  Name: %s", gs.ObjectMeta.Name)
+        log.Printf("  State: %s", gs.Status.State)
+        log.Printf("  Address: %s", gs.Status.Address)
+        log.Printf("  Labels: %v", gs.ObjectMeta.Labels)
+        
+        // React to state changes
+        switch gs.Status.State {
+        case "Allocated":
+            handleAllocation(gs)
+        case "Ready":
+            handleReady(gs)
+        case "Shutdown":
+            handleShutdown(gs)
+        }
+    })
+    
+    if err != nil {
+        log.Fatalf("Could not watch GameServer: %v", err)
+    }
+}
+```
+
+```javascript Node.js
+function watchExample(sdk) {
+    sdk.watchGameServer(
+        (gs) => {
+            console.log('GameServer Update:');
+            console.log(`  Name: ${gs.objectMeta.name}`);
+            console.log(`  State: ${gs.status.state}`);
+            console.log(`  Address: ${gs.status.address}`);
+            
+            // React to state changes
+            switch (gs.status.state) {
+                case 'Allocated':
+                    handleAllocation(gs);
+                    break;
+                case 'Ready':
+                    handleReady(gs);
+                    break;
+                case 'Shutdown':
+                    handleShutdown(gs);
+                    break;
+            }
+        },
+        (err) => console.error('Watch error:', err)
+    );
+}
+```
+
+```csharp C#
+public void WatchExample(AgonesSDK sdk)
+{
+    sdk.WatchGameServer((gs) =>
+    {
+        Console.WriteLine("GameServer Update:");
+        Console.WriteLine($"  Name: {gs.ObjectMeta.Name}");
+        Console.WriteLine($"  State: {gs.Status.State}");
+        Console.WriteLine($"  Address: {gs.Status.Address}");
+        
+        // React to state changes
+        switch (gs.Status.State)
+        {
+            case "Allocated":
+                HandleAllocation(gs);
+                break;
+            case "Ready":
+                HandleReady(gs);
+                break;
+            case "Shutdown":
+                HandleShutdown(gs);
+                break;
+        }
+    });
+}
+```
+</CodeGroup>
+
+### GetGameServer()
+
+Retrieve current GameServer information on-demand:
+
+<CodeGroup>
+```go Go
+func getServerInfo(s *sdk.SDK) {
+    gs, err := s.GameServer()
+    if err != nil {
+        log.Printf("Could not get GameServer: %v", err)
+        return
+    }
+    
+    log.Printf("Server Name: %s", gs.ObjectMeta.Name)
+    log.Printf("State: %s", gs.Status.State)
+    log.Printf("Address: %s", gs.Status.Address)
+    
+    // Access ports
+    for _, port := range gs.Status.Ports {
+        log.Printf("Port %s: %d", port.Name, port.Port)
+    }
+    
+    // Access labels and annotations
+    for k, v := range gs.ObjectMeta.Labels {
+        log.Printf("Label %s: %s", k, v)
+    }
+}
+```
+</CodeGroup>
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Call Ready() Once" icon="1">
+    Only call `Ready()` after your server is fully initialized. Don't call it multiple times unless returning from an Allocated state.
+  </Card>
+  
+  <Card title="Handle SIGTERM" icon="terminal">
+    Always listen for SIGTERM signals and call `Shutdown()` for graceful termination.
+  </Card>
+  
+  <Card title="Use WatchGameServer" icon="eye">
+    Monitor state changes with `WatchGameServer()` instead of polling `GetGameServer()`.
+  </Card>
+  
+  <Card title="Clean Up Before Shutdown" icon="broom">
+    Disconnect players, save state, and close connections before calling `Shutdown()`.
+  </Card>
+</CardGroup>
+
+<Warning>
+  **State Transition Errors**: You cannot transition from `Shutdown` back to `Ready`. Once shutdown is called, the server will be terminated.
+</Warning>
+
+<Tip>
+  **Initial Delay**: If your server takes time to initialize, configure `spec.health.initialDelaySeconds` to give your server time before health checks start.
+</Tip>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Server stuck in RequestReady">
+    **Cause**: Your game server never called `Ready()`.
+    
+    **Solution**: Ensure `Ready()` is called after initialization. Check logs for errors preventing the call.
+  </Accordion>
+  
+  <Accordion title="Server marked as Unhealthy">
+    **Cause**: Health checks failed or `Ready()` took too long.
+    
+    **Solution**: 
+    - Call `Ready()` within the grace period
+    - Increase `spec.health.initialDelaySeconds`
+    - Ensure health pings are sent regularly
+  </Accordion>
+  
+  <Accordion title="Shutdown not working">
+    **Cause**: The shutdown call failed or the pod terminated before cleanup.
+    
+    **Solution**:
+    - Check SDK connection is alive
+    - Increase `terminationGracePeriodSeconds`
+    - Log errors from `Shutdown()` call
+  </Accordion>
+  
+  <Accordion title="Server doesn't return to Ready">
+    **Cause**: Error calling `Ready()` after game session or server in wrong state.
+    
+    **Solution**:
+    - Check the current state before calling `Ready()`
+    - Cannot return to Ready from Shutdown state
+    - Check for SDK connection errors
+  </Accordion>
+</AccordionGroup>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Health Checking" icon="heart-pulse" href="/integration/health-checking">
+    Configure health monitoring for your servers
+  </Card>
+  <Card title="SDK Overview" icon="code" href="/integration/sdks">
+    Explore SDK features for your language
+  </Card>
+  <Card title="Server Reuse Pattern" icon="recycle" href="/guides/server-reuse">
+    Implement efficient server reuse
+  </Card>
+  <Card title="Allocation" icon="server" href="/allocation/overview">
+    Learn how to allocate game servers
+  </Card>
+</CardGroup>

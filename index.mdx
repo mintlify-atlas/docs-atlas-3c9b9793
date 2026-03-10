@@ -1,97 +1,194 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Agones"
+description: "Dedicated game server hosting and scaling for multiplayer games on Kubernetes"
 ---
 
-## Setting up
+<img
+  className="block"
+  src="https://media.brand.dev/fc4e40a8-6239-4df5-bec3-023bbc9a489f.png"
+  alt="Agones Logo"
+  style={{ maxWidth: '200px', margin: '0 auto 2rem' }}
+/>
 
-Get your documentation site up and running in minutes.
+# Welcome to Agones
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
+Agones is a library for hosting, running and scaling [dedicated game servers](https://en.wikipedia.org/wiki/Game_server#Dedicated_server) on [Kubernetes](https://kubernetes.io). Built by Google Cloud for Games, Agones extends Kubernetes with custom resources and controllers specifically designed for game server workloads.
 
-## Make it yours
+## Why Agones?
 
-Design a docs site that looks great and empowers your users.
+Agones replaces bespoke or proprietary cluster management solutions with a Kubernetes-native approach. With Agones, you get:
 
-<Columns cols={2}>
+- **Native Kubernetes Integration** - Manage game servers using standard Kubernetes APIs and tooling
+- **Direct Matchmaker Integration** - Any matchmaker can interact with Agones via the Kubernetes API
+- **Production-Ready Scaling** - Automatic fleet scaling with buffer and webhook-based policies
+- **Multi-Cloud Support** - Run on GKE, EKS, AKS, or any Kubernetes cluster
+
+<CardGroup cols={2}>
   <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
+    title="Quickstart"
+    icon="rocket"
+    href="/quickstart"
   >
-    Edit your docs locally and preview them in real time.
+    Get your first game server running on Kubernetes in minutes
   </Card>
   <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
+    title="Architecture"
+    icon="diagram-project"
+    href="/concepts/architecture"
   >
-    Customize the design and colors of your site to match your brand.
-  </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+    Learn how Agones extends Kubernetes for game servers
   </Card>
   <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
+    title="Installation"
+    icon="download"
+    href="/installation"
   >
-    Auto-generate API documentation from OpenAPI specifications.
-  </Card>
-</Columns>
-
-## Create beautiful pages
-
-Everything you need to create world-class documentation.
-
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+    Install Agones on your Kubernetes cluster
   </Card>
   <Card
-    title="Code samples"
+    title="API Reference"
     icon="code"
-    href="/essentials/code"
+    href="/api/gameserver"
   >
-    Add sample code to demonstrate how to use your product.
+    Explore the complete API documentation
+  </Card>
+</CardGroup>
+
+## Key Features
+
+<CardGroup cols={3}>
+  <Card
+    title="GameServer CRDs"
+    icon="cube"
+  >
+    Define and manage individual game server instances with Kubernetes custom resources
   </Card>
   <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
+    title="Fleet Management"
+    icon="server"
   >
-    Display images and other media.
+    Scale pools of game servers with Fleet resources and automatic replacement
   </Card>
   <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
+    title="Auto-Scaling"
+    icon="chart-line"
   >
-    Write once and reuse across your docs.
+    Configure buffer, webhook, and counter-based autoscaling policies
   </Card>
-</Columns>
+  <Card
+    title="Allocation System"
+    icon="hand-pointer"
+  >
+    Integrate matchmakers with allocation endpoints for server assignment
+  </Card>
+  <Card
+    title="Multi-Cluster"
+    icon="globe"
+  >
+    Deploy globally with multi-cluster allocation support
+  </Card>
+  <Card
+    title="Client SDKs"
+    icon="sdk"
+  >
+    Integrate with Go, C++, C#, Node.js, Rust, Unity, and Unreal SDKs
+  </Card>
+</CardGroup>
 
-## Need inspiration?
+## Getting Started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Install Agones">
+    Deploy Agones to your Kubernetes cluster using Helm or Terraform
+    
+    ```bash
+    helm repo add agones https://agones.dev/chart/stable
+    helm install agones agones/agones --namespace agones-system --create-namespace
+    ```
+  </Step>
+  
+  <Step title="Create a GameServer">
+    Define your first game server using a simple YAML manifest
+    
+    ```yaml
+    apiVersion: agones.dev/agones/v1
+    kind: GameServer
+    metadata:
+      name: simple-game-server
+    spec:
+      ports:
+      - name: default
+        containerPort: 7654
+      template:
+        spec:
+          containers:
+          - name: simple-server
+            image: us-docker.pkg.dev/agones-images/examples/simple-game-server:0.33
+    ```
+  </Step>
+  
+  <Step title="Integrate the SDK">
+    Use the Agones SDK in your game server to report health and readiness
+    
+    ```go
+    import "agones.dev/agones/sdks/go"
+    
+    sdk, err := sdk.NewSDK()
+    sdk.Ready()
+    ```
+  </Step>
+</Steps>
+
+## Community & Support
+
+<CardGroup cols={2}>
+  <Card
+    title="GitHub"
+    icon="github"
+    href="https://github.com/googleforgames/agones"
+  >
+    Star the project and contribute on GitHub
+  </Card>
+  <Card
+    title="Slack"
+    icon="slack"
+    href="https://join.slack.com/t/agones/shared_invite/zt-2mg1j7ddw-0QYA9IAvFFRKw51ZBK6mkQ"
+  >
+    Join the Agones community on Slack
+  </Card>
+</CardGroup>
+
+## Next Steps
+
+Ready to dive deeper? Explore these resources:
+
+<CardGroup cols={2}>
+  <Card
+    title="Core Concepts"
+    icon="book"
+    href="/concepts/architecture"
+  >
+    Understand GameServers, Fleets, and the Agones architecture
+  </Card>
+  <Card
+    title="Game Server Integration"
+    icon="plug"
+    href="/integration/overview"
+  >
+    Learn how to integrate Agones SDK into your game server
+  </Card>
+  <Card
+    title="Operations Guide"
+    icon="gears"
+    href="/operations/monitoring"
+  >
+    Monitor, troubleshoot, and operate Agones in production
+  </Card>
+  <Card
+    title="Advanced Topics"
+    icon="graduation-cap"
+    href="/advanced/security"
+  >
+    Explore security, custom controllers, and performance tuning
+  </Card>
+</CardGroup>

@@ -1,0 +1,562 @@
+---
+title: 'SDK Metadata Methods'
+description: 'Methods for dynamically updating game server labels and annotations'
+---
+
+## Overview
+
+Metadata methods allow game servers to dynamically update their Kubernetes labels and annotations at runtime. This enables dynamic tagging for matchmaking, monitoring, and operational purposes.
+
+These methods are part of the stable SDK service (`agones.dev.sdk.SDK`).
+
+## Use Cases
+
+### Dynamic Game Mode Tags
+
+Update labels to reflect the current game mode, allowing matchmakers to filter servers by active mode:
+
+- `game-mode=deathmatch`
+- `map=desert_storm`
+- `difficulty=hard`
+
+### Match State Tracking
+
+Tag servers with match progress information:
+
+- `match-id=abc123`
+- `round=3`
+- `match-state=in-progress`
+
+### Performance Metrics
+
+Store performance annotations for monitoring:
+
+- `last-tick-time=16.7ms`
+- `player-count=32`
+- `cpu-usage=high`
+
+### Version and Build Tags
+
+Dynamically mark server versions for gradual rollouts:
+
+- `version=1.2.3`
+- `build=2024-03-10`
+- `canary=true`
+
+## SetLabel
+
+Applies a label to the game server's metadata. Labels are key-value pairs used for selection and filtering.
+
+```protobuf
+rpc SetLabel(KeyValue) returns (Empty);
+```
+
+### Behavior
+
+- Creates a new label if the key doesn't exist
+- Updates the value if the key already exists
+- Labels are immediately visible to the Kubernetes API
+- Labels can be used by selectors in the Allocation API
+
+<Note>
+  Label keys and values must follow Kubernetes label requirements:
+  - Keys: max 63 characters (prefix optional, max 253 chars)
+  - Values: max 63 characters
+  - Valid characters: alphanumeric, `-`, `_`, `.`
+  - Must start/end with alphanumeric character
+</Note>
+
+### Request
+
+<ParamField path="key" type="string" required>
+  The label key. Must be a valid Kubernetes label key.
+</ParamField>
+
+<ParamField path="value" type="string" required>
+  The label value. Must be a valid Kubernetes label value.
+</ParamField>
+
+### Response
+
+<ResponseField name="-" type="Empty">
+  Returns empty on success.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+import (
+    "log"
+    "agones.dev/agones/sdks/go"
+)
+
+func updateGameMode(sdk *sdk.SDK, mode string) error {
+    if err := sdk.SetLabel("game-mode", mode); err != nil {
+        return fmt.Errorf("could not set label: %v", err)
+    }
+    log.Printf("Set game mode label to: %s", mode)
+    return nil
+}
+
+// Usage
+updateGameMode(sdk, "capture-the-flag")
+```
+
+```csharp C#
+using Agones;
+
+async Task UpdateGameMode(AgonesSDK sdk, string mode) 
+{
+    await sdk.SetLabel("game-mode", mode);
+    Console.WriteLine($"Set game mode label to: {mode}");
+}
+
+// Usage
+await UpdateGameMode(sdk, "capture-the-flag");
+```
+
+```javascript Node.js
+const AgonesSDK = require('@google-cloud/agones-sdk');
+
+async function updateGameMode(sdk, mode) {
+  await sdk.setLabel('game-mode', mode);
+  console.log(`Set game mode label to: ${mode}`);
+}
+
+// Usage
+await updateGameMode(sdk, 'capture-the-flag');
+```
+
+```python Python
+from agones import sdk
+
+async def update_game_mode(agones_sdk, mode):
+    await agones_sdk.set_label('game-mode', mode)
+    print(f'Set game mode label to: {mode}')
+
+# Usage
+await update_game_mode(sdk, 'capture-the-flag')
+```
+</CodeGroup>
+
+## SetAnnotation
+
+Applies an annotation to the game server's metadata. Annotations are key-value pairs used for storing arbitrary metadata.
+
+```protobuf
+rpc SetAnnotation(KeyValue) returns (Empty);
+```
+
+### Behavior
+
+- Creates a new annotation if the key doesn't exist
+- Updates the value if the key already exists
+- Annotations are immediately visible to the Kubernetes API
+- Unlike labels, annotations are not used for selection
+- Annotations can store larger values and more complex data
+
+<Note>
+  Annotation keys follow the same rules as labels, but values can be:
+  - Larger than labels (no hard limit, but keep under 256KB total)
+  - Contain arbitrary string data
+  - Include structured data like JSON
+</Note>
+
+### Request
+
+<ParamField path="key" type="string" required>
+  The annotation key. Must be a valid Kubernetes annotation key.
+</ParamField>
+
+<ParamField path="value" type="string" required>
+  The annotation value. Can contain arbitrary string data.
+</ParamField>
+
+### Response
+
+<ResponseField name="-" type="Empty">
+  Returns empty on success.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+import (
+    "encoding/json"
+    "log"
+    "agones.dev/agones/sdks/go"
+)
+
+type MatchInfo struct {
+    MatchID   string   `json:"matchId"`
+    StartTime int64    `json:"startTime"`
+    Players   []string `json:"players"`
+}
+
+func setMatchInfo(sdk *sdk.SDK, info MatchInfo) error {
+    jsonData, err := json.Marshal(info)
+    if err != nil {
+        return err
+    }
+    
+    if err := sdk.SetAnnotation("match-info", string(jsonData)); err != nil {
+        return fmt.Errorf("could not set annotation: %v", err)
+    }
+    
+    log.Println("Set match info annotation")
+    return nil
+}
+
+// Usage
+info := MatchInfo{
+    MatchID:   "match-12345",
+    StartTime: time.Now().Unix(),
+    Players:   []string{"player1", "player2"},
+}
+setMatchInfo(sdk, info)
+```
+
+```csharp C#
+using System.Text.Json;
+using Agones;
+
+class MatchInfo 
+{
+    public string MatchId { get; set; }
+    public long StartTime { get; set; }
+    public List<string> Players { get; set; }
+}
+
+async Task SetMatchInfo(AgonesSDK sdk, MatchInfo info) 
+{
+    var jsonData = JsonSerializer.Serialize(info);
+    
+    await sdk.SetAnnotation("match-info", jsonData);
+    Console.WriteLine("Set match info annotation");
+}
+
+// Usage
+var info = new MatchInfo 
+{
+    MatchId = "match-12345",
+    StartTime = DateTimeOffset.Now.ToUnixTimeSeconds(),
+    Players = new List<string> { "player1", "player2" }
+};
+await SetMatchInfo(sdk, info);
+```
+
+```javascript Node.js
+const AgonesSDK = require('@google-cloud/agones-sdk');
+
+async function setMatchInfo(sdk, matchInfo) {
+  const jsonData = JSON.stringify(matchInfo);
+  
+  await sdk.setAnnotation('match-info', jsonData);
+  console.log('Set match info annotation');
+}
+
+// Usage
+const info = {
+  matchId: 'match-12345',
+  startTime: Date.now(),
+  players: ['player1', 'player2']
+};
+await setMatchInfo(sdk, info);
+```
+
+```python Python
+import json
+from agones import sdk
+
+async def set_match_info(agones_sdk, match_info):
+    json_data = json.dumps(match_info)
+    
+    await agones_sdk.set_annotation('match-info', json_data)
+    print('Set match info annotation')
+
+# Usage
+info = {
+    'matchId': 'match-12345',
+    'startTime': time.time(),
+    'players': ['player1', 'player2']
+}
+await set_match_info(sdk, info)
+```
+</CodeGroup>
+
+## Health
+
+Sends health pings to signal that the game server is healthy. This is a streaming RPC where the client sends `Empty` messages at regular intervals.
+
+```protobuf
+rpc Health (stream Empty) returns (Empty);
+```
+
+### Behavior
+
+- Opens a client-streaming connection
+- Client sends `Empty` messages periodically
+- If health pings stop for longer than the failure threshold, the game server is marked as unhealthy
+- Unhealthy servers are terminated and replaced by Agones
+
+<Note>
+  Health checking is enabled by default. Configure health check parameters in the GameServer spec:
+  - `health.periodSeconds`: How often to expect pings (default: 5)
+  - `health.failureThreshold`: Failed checks before unhealthy (default: 3)
+  - `health.initialDelaySeconds`: Delay before first check (default: 5)
+</Note>
+
+### When to Use
+
+Always implement health checking unless:
+
+- You have external health monitoring
+- Your game server has a very short lifecycle
+- You're explicitly disabling health checks in the spec
+
+### Request
+
+<ParamField path="stream" type="Empty">
+  Stream of empty messages sent periodically to indicate health.
+</ParamField>
+
+### Response
+
+<ResponseField name="-" type="Empty">
+  Returns empty when the stream closes.
+</ResponseField>
+
+### Example Usage
+
+<CodeGroup>
+```go Go
+import (
+    "context"
+    "log"
+    "time"
+    "agones.dev/agones/sdks/go"
+)
+
+func healthCheck(ctx context.Context, sdk *sdk.SDK) {
+    ticker := time.NewTicker(2 * time.Second)
+    defer ticker.Stop()
+    
+    for {
+        select {
+        case <-ctx.Done():
+            return
+        case <-ticker.C:
+            if err := sdk.Health(); err != nil {
+                log.Printf("Could not send health ping: %v", err)
+            }
+        }
+    }
+}
+
+// Start health checking in a goroutine
+ctx, cancel := context.WithCancel(context.Background())
+defer cancel()
+go healthCheck(ctx, sdk)
+```
+
+```csharp C#
+using System.Threading;
+using Agones;
+
+async Task HealthCheck(AgonesSDK sdk, CancellationToken ct) 
+{
+    while (!ct.IsCancellationRequested) 
+    {
+        try 
+        {
+            await sdk.Health();
+            await Task.Delay(2000, ct);
+        } 
+        catch (Exception ex) 
+        {
+            Console.WriteLine($"Could not send health ping: {ex.Message}");
+        }
+    }
+}
+
+// Start health checking in a background task
+var cts = new CancellationTokenSource();
+var healthTask = Task.Run(() => HealthCheck(sdk, cts.Token));
+```
+
+```javascript Node.js
+const AgonesSDK = require('@google-cloud/agones-sdk');
+
+async function healthCheck(sdk, signal) {
+  while (!signal.aborted) {
+    try {
+      await sdk.health();
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    } catch (err) {
+      console.error('Could not send health ping:', err);
+    }
+  }
+}
+
+// Start health checking
+const controller = new AbortController();
+healthCheck(sdk, controller.signal);
+```
+
+```python Python
+import asyncio
+from agones import sdk
+
+async def health_check(agones_sdk):
+    while True:
+        try:
+            await agones_sdk.health()
+            await asyncio.sleep(2)
+        except Exception as e:
+            print(f'Could not send health ping: {e}')
+
+# Start health checking
+asyncio.create_task(health_check(sdk))
+```
+</CodeGroup>
+
+## Supporting Types
+
+### KeyValue
+
+Represents a key-value pair for labels and annotations.
+
+```protobuf
+message KeyValue {
+    string key = 1;
+    string value = 2;
+}
+```
+
+### Duration
+
+Represents a time duration in seconds (used by Reserve in lifecycle methods).
+
+```protobuf
+message Duration {
+    int64 seconds = 1;
+}
+```
+
+### Empty
+
+An empty message used for RPCs that don't require parameters or return values.
+
+```protobuf
+message Empty {}
+```
+
+## HTTP Gateway
+
+Metadata methods are available via HTTP/JSON:
+
+<CodeGroup>
+```bash SetLabel
+curl -X PUT http://localhost:9357/metadata/label \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key": "game-mode",
+    "value": "deathmatch"
+  }'
+```
+
+```bash SetAnnotation
+curl -X PUT http://localhost:9357/metadata/annotation \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key": "match-info",
+    "value": "{\"matchId\":\"abc123\"}"
+  }'
+```
+
+```bash Health
+curl -X POST http://localhost:9357/health -d '{}'
+```
+</CodeGroup>
+
+## Best Practices
+
+### Label vs Annotation Guidelines
+
+Use **labels** for:
+- Values used in selectors (game mode, version, region)
+- Short, simple key-value pairs
+- Data that changes infrequently
+- Metadata used by the Allocation API
+
+Use **annotations** for:
+- Structured data (JSON, timestamps)
+- Longer strings
+- Data not used for selection
+- Monitoring and debugging information
+
+### Minimize Update Frequency
+
+While metadata updates are fast, avoid excessive calls:
+
+```go
+// Bad: Updating on every tick
+func onTick() {
+    sdk.SetLabel("tick-count", strconv.Itoa(tickCount))
+}
+
+// Good: Update only when meaningful changes occur
+func onGameModeChange(newMode string) {
+    sdk.SetLabel("game-mode", newMode)
+}
+```
+
+### Batch Related Updates
+
+If you need to update multiple labels, consider updating them when it makes logical sense:
+
+```go
+func onMatchStart(matchID string, mode string, mapName string) {
+    // These updates happen together
+    sdk.SetLabel("match-id", matchID)
+    sdk.SetLabel("game-mode", mode)
+    sdk.SetLabel("map", mapName)
+    sdk.SetLabel("match-state", "starting")
+}
+```
+
+### Use Consistent Key Names
+
+Establish naming conventions across your fleet:
+
+```go
+// Good: Consistent kebab-case
+sdk.SetLabel("game-mode", "deathmatch")
+sdk.SetLabel("match-state", "in-progress")
+sdk.SetLabel("player-count", "16")
+
+// Bad: Inconsistent naming
+sdk.SetLabel("gameMode", "deathmatch")  // camelCase
+sdk.SetLabel("match_state", "in-progress") // snake_case
+sdk.SetLabel("PlayerCount", "16")       // PascalCase
+```
+
+### Validate Before Setting
+
+Validate metadata values before sending to avoid errors:
+
+```go
+func setGameMode(sdk *sdk.SDK, mode string) error {
+    // Validate label value
+    if len(mode) > 63 {
+        return fmt.Errorf("mode too long: %d chars", len(mode))
+    }
+    if !isValidLabelValue(mode) {
+        return fmt.Errorf("invalid mode: %s", mode)
+    }
+    
+    return sdk.SetLabel("game-mode", mode)
+}
+```
